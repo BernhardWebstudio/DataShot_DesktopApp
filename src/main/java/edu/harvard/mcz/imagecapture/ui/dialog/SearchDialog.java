@@ -250,21 +250,13 @@ public class SearchDialog extends JDialog {
 							query.put("collectors.collectorName", jComboBoxCollector.getSelectedItem().toString());
 						}
 					}
-					if ((jTextFieldImageFilename.getText() != null && jTextFieldImageFilename.getText().length() > 0)
-							|| (jComboBoxEntryBy.getSelectedItem() != null)) {
-						// Either image filename or date imaged or both have content
-						// so we need to add an image to the search criteria.
-						if (jTextFieldImageFilename.getText() != null
-								&& jTextFieldImageFilename.getText().length() > 0) {
-							// if filename has content, add it
-							query.put("ICImages.filename", jTextFieldImageFilename.getText());
-						}
-						if (jComboBoxPath.getSelectedItem() != null) {
-							if (!jComboBoxPath.getSelectedItem().toString().equals("")) {
-								// it the path = date imaged has content, add it
-								query.put("ICImages.path", jComboBoxPath.getSelectedItem().toString());
-							}
-						}
+					if (jTextFieldImageFilename.getText() != null && jTextFieldImageFilename.getText().length() > 0) {
+						query.put("ICImages.filename", jTextFieldImageFilename.getText());
+					}
+					// the path is the date imaged
+					if (jComboBoxPath.getSelectedItem() != null
+							&& !jComboBoxPath.getSelectedItem().toString().equals("")) {
+						query.put("ICImages.path", jComboBoxPath.getSelectedItem().toString());
 					}
 					if (jComboBoxCollection.getSelectedItem() != null) {
 						if (!jComboBoxCollection.getSelectedItem().toString().equals("")) {
@@ -289,6 +281,12 @@ public class SearchDialog extends JDialog {
 						if (!jComboBoxQuestions.getSelectedItem().toString().equals("")) {
 							query.put("questions", jComboBoxQuestions.getSelectedItem().toString());
 						}
+					}
+					// pasted and scanned values often carry surrounding whitespace
+					query.replaceAll((key, value) -> value instanceof String text ? text.trim() : value);
+					query.values().removeIf(""::equals);
+					if (!query.containsKey("numbers.number")) {
+						query.remove("numbers.numberType");
 					}
 					log.debug("Starting search with criteria...");
 					Singleton.getSingletonInstance().getMainFrame().setSpecimenBrowseList(query);

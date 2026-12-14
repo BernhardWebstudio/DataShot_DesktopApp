@@ -30,6 +30,8 @@ import edu.harvard.mcz.imagecapture.utility.FileUtility;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,13 +64,16 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 	 */
 	public static final int SCAN_SPECIFIC = 2;
 	private static final Logger log = LoggerFactory.getLogger(JobAllImageFilesScan.class);
-	protected int percentComplete = 0;
+	protected volatile int percentComplete = 0;
 	protected ArrayList<RunnerListener> listeners = new ArrayList<>();
 	private int scan = SCAN_ALL; // default scan all
 	private File startPointSpecific = null; // place to start for scan_specific
 	private File startPoint = null; // start point used.
-	private int runStatus = RunStatus.STATUS_NEW;
+	// read by the worker threads so that cancelling stops queued files
+	private volatile int runStatus = RunStatus.STATUS_NEW;
 	private AtomicInteger thumbnailCounter;
+	// so that cancelling the scan also stops the running thumbnail generation
+	private final List<ThumbnailBuilderJob> thumbnailJobs = new CopyOnWriteArrayList<>();
 	private Date startTime = null;
 	private ExecutorService executorService = null; // shared executor for all recursive calls
 	private Lock[] locks; // locks for thread safety
@@ -133,6 +139,7 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 	@Override
 	public boolean cancel() {
 		runStatus = RunStatus.STATUS_TERMINATED;
+		thumbnailJobs.forEach(ThumbnailBuilderJob::cancel);
 		return false;
 	}
 
@@ -167,6 +174,15 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 		Singleton.getSingletonInstance().getJobList().addJob(this);
 		runStatus = RunStatus.STATUS_RUNNING;
 		startPoint = null;
+		try {
+			scanImages();
+		} finally {
+			// always leave the running jobs list, also after an early return or error
+			done();
+		}
+	}
+
+	private void scanImages() {
 		// place to start the scan from, imageBase directory for SCAN_ALL
 		String imageBasePath = Singleton.getSingletonInstance().getProperties().getProperties()
 				.getProperty(ImageCaptureProperties.KEY_IMAGEBASE);
@@ -258,8 +274,7 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 					}
 				}
 
-				int concurrencyLevel = Integer.parseInt(Singleton.getSingletonInstance().getProperties().getProperties()
-						.getProperty(ImageCaptureProperties.KEY_CONCURRENCY_LEVEL, "8"));
+				int concurrencyLevel = readConcurrencyLevel();
 				executorService = Executors.newFixedThreadPool(concurrencyLevel);
 				locks = new ReentrantLock[concurrencyLevel];
 				for (int i = 0; i < locks.length; ++i) {
@@ -280,7 +295,7 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 					// Previous 60-minute timeout was causing premature termination
 					// when processing several hundred images with barcode reading
 					long startWait = System.currentTimeMillis();
-					if (!executorService.awaitTermination(12, TimeUnit.HOURS)) {
+					if (!awaitWithProgress(counter, workerCounter, TimeUnit.HOURS.toMillis(12))) {
 						long waitedMinutes = (System.currentTimeMillis() - startWait) / 60000;
 						log.warn("Execution pool did not terminate within 12 hours (waited " + waitedMinutes
 								+ " minutes), forcing shutdown. " + "Files processed: " + workerCounter.getFilesSeen()
@@ -308,19 +323,21 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 			}
 			// report
 
-			Singleton.getSingletonInstance().getMainFrame().setStatusMessage("Preprocess scan complete");
+			boolean cancelled = runStatus == RunStatus.STATUS_TERMINATED;
+			Singleton.getSingletonInstance().getMainFrame()
+					.setStatusMessage(cancelled ? "Preprocess scan cancelled" : "Preprocess scan complete");
 			setPercentComplete(100);
 			Singleton.getSingletonInstance().getMainFrame().notifyListener(runStatus, this);
-			RunnableJobReportDialog errorReportDialog = new RunnableJobReportDialog(
-					Singleton.getSingletonInstance().getMainFrame(), counter.toString(), counter.getErrors(),
-					"Preprocessing Results", counter.getNumbersToCopy());
-			errorReportDialog.setVisible(true);
+			String summary = (cancelled ? "Scan was cancelled, not all files have been processed.\n" : "")
+					+ counter.toString();
+			String numbersToCopy = counter.getNumbersToCopy();
+			SwingUtilities
+					.invokeLater(() -> new RunnableJobReportDialog(Singleton.getSingletonInstance().getMainFrame(),
+							summary, counter.getErrors(), "Preprocessing Results", numbersToCopy).setVisible(true));
 		}
 
 		SpecimenLifeCycle sls = new SpecimenLifeCycle();
 		Singleton.getSingletonInstance().getMainFrame().setCount(sls.findSpecimenCount(", "));
-
-		done();
 	}
 
 	/**
@@ -329,6 +346,7 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 	@Override
 	public boolean stop() {
 		runStatus = RunStatus.STATUS_TERMINATED;
+		thumbnailJobs.forEach(ThumbnailBuilderJob::cancel);
 		return false;
 	}
 
@@ -351,7 +369,8 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 		if (containedFiles != null) {
 			for (File fileToCheck : containedFiles) {
 				if (fileToCheck.isDirectory()) {
-					if (fileToCheck.canRead()) {
+					// thumbnails are not scanned, so they must not count towards the total
+					if (fileToCheck.canRead() && !fileToCheck.getName().equals("thumbs")) {
 						countFiles(fileToCheck, counter);
 					}
 				} else {
@@ -383,7 +402,13 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 		// create thumbnails in a separate thread (if requested)
 		if (Singleton.getSingletonInstance().getProperties().getProperties()
 				.getProperty(ImageCaptureProperties.KEY_GENERATE_THUMBNAILS).equals("true")) {
-			executorService.execute(new ThumbnailBuilderJob(startPoint, thumbnailCounter));
+			ThumbnailBuilderJob thumbnailJob = new ThumbnailBuilderJob(startPoint, thumbnailCounter);
+			thumbnailJobs.add(thumbnailJob);
+			executorService.execute(() -> {
+				if (runStatus != RunStatus.STATUS_TERMINATED) {
+					thumbnailJob.run();
+				}
+			});
 		}
 		// loop files
 		for (File containedFile : containedFiles) {
@@ -422,6 +447,9 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 						executorService.execute(new Runnable() {
 							@Override
 							public void run() {
+								if (runStatus == RunStatus.STATUS_TERMINATED) {
+									return;
+								}
 								try {
 									checkFile(containedFile, workerCounter, locks);
 								} catch (Exception e) {
@@ -432,6 +460,12 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 									workerCounter.incrementFilesFailed();
 									workerCounter.appendError(new RunnableJobError(containedFile.getName(), "",
 											"Unexpected error: " + e.getMessage(), e, RunnableJobError.TYPE_FILE_READ));
+								} catch (OutOfMemoryError e) {
+									log.error("Out of memory processing file: " + containedFile.getName(), e);
+									workerCounter.incrementFilesFailed();
+									workerCounter.appendError(new RunnableJobError(containedFile.getName(), "",
+											"Out of memory. Lower the concurrency level in the preferences.",
+											new Exception(e), RunnableJobError.TYPE_FILE_READ));
 								}
 							}
 						});
@@ -452,6 +486,41 @@ public class JobAllImageFilesScan extends AbstractFileScanJob {
 			}
 			Singleton.getSingletonInstance().getMainFrame().notifyListener(runStatus, this);
 		}
+	}
+
+	private int readConcurrencyLevel() {
+		String configured = Singleton.getSingletonInstance().getProperties().getProperties()
+				.getProperty(ImageCaptureProperties.KEY_CONCURRENCY_LEVEL, "8");
+		try {
+			return Math.max(1, Integer.parseInt(configured.trim()));
+		} catch (NumberFormatException e) {
+			log.warn("Invalid concurrency level '" + configured + "', using 8");
+			return 8;
+		}
+	}
+
+	/**
+	 * Wait for the submitted files to be processed, updating the progress
+	 * meanwhile.
+	 *
+	 * @return false if the timeout elapsed before all tasks finished
+	 */
+	private boolean awaitWithProgress(Counter counter, ScanCounterInterface workerCounter, long timeoutMillis)
+			throws InterruptedException {
+		long deadline = System.currentTimeMillis() + timeoutMillis;
+		while (!executorService.awaitTermination(500, TimeUnit.MILLISECONDS)) {
+			if (System.currentTimeMillis() > deadline) {
+				return false;
+			}
+			int seen = workerCounter.getFilesSeen();
+			int total = counter.getTotal();
+			if (runStatus != RunStatus.STATUS_TERMINATED && total > 0) {
+				Singleton.getSingletonInstance().getMainFrame()
+						.setStatusMessage("Preprocessing: " + seen + " of " + total + " files");
+				setPercentComplete(Math.min(99, (int) (100L * seen / total)));
+			}
+		}
+		return true;
 	}
 
 	/**

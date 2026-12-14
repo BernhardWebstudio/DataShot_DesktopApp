@@ -161,7 +161,7 @@ public class CollectorTableModel extends AbstractDeleteableTableModel {
 		// CollectorLifeCycle spals = new CollectorLifeCycle();
 		try {
 			// spals.delete(toRemove);
-			collectors.remove(toRemove);
+			collectors.removeIf(c -> c == toRemove);
 			fireTableDataChanged();
 		} catch (Exception e) {
 			log.error("Failed to remove collector", e);

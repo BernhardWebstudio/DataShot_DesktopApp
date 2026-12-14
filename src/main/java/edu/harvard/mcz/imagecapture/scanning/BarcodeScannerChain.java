@@ -144,6 +144,12 @@ public class BarcodeScannerChain {
 			}
 			try {
 				List<BarcodeDetection> detections = scanner.detect(image, regionOptions);
+				if (detections != null && isExternalScanner(scanner)) {
+					// external scanners may search the whole image; a code found elsewhere
+					// must not stop the fallback scanners from trying the requested region
+					detections = detections.stream().filter(d -> d.bounds().map(b -> b.intersects(region)).orElse(true))
+							.toList();
+				}
 				if (detections != null && !detections.isEmpty()) {
 					log.debug("Scanner '{}' found {} region detection(s) in {}", scanner.id(), detections.size(),
 							region);

@@ -1,7 +1,5 @@
 package edu.harvard.mcz.imagecapture.ui.binding;
 
-import java.awt.event.KeyAdapter;
-import java.awt.event.KeyEvent;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import javax.swing.JTextField;
@@ -53,13 +51,6 @@ public class TextBinding<T, V> implements Binding<T> {
 					notifyDirty();
 				}
 			});
-
-			this.field.addKeyListener(new KeyAdapter() {
-				@Override
-				public void keyTyped(KeyEvent e) {
-					notifyDirty();
-				}
-			});
 		}
 	}
 
@@ -87,6 +78,11 @@ public class TextBinding<T, V> implements Binding<T> {
 			V val = fromText.apply(text);
 			setter.accept(target, val);
 		}
+	}
+
+	@Override
+	public boolean isReadOnly() {
+		return setter == null;
 	}
 
 	@Override

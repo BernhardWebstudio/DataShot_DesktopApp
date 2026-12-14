@@ -11,7 +11,13 @@ public class ExportApp implements ProgressListener {
 		NahimaExportJob exportJob = new NahimaExportJob();
 		exportJob.goAnon();
 		exportJob.addProgressListener(this);
-		exportJob.run();
+		try {
+			exportJob.run();
+		} catch (Exception e) {
+			e.printStackTrace();
+			// without this the process may stay alive and report no failure
+			System.exit(1);
+		}
 		System.exit(exportJob.getStatus() == NahimaExportJob.STATUS_FINISHED ? 0 : 1);
 	}
 

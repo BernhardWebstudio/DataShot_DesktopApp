@@ -20,7 +20,9 @@ import edu.harvard.mcz.imagecapture.utility.NullHandlingUtility;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.net.URLEncoder;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,6 +60,8 @@ public class NahimaManager extends AbstractRestClient {
 	private final boolean interactive;
 	private final ConcurrentHashMap<String, Map<String, JSONObject>> resolveCache = new ConcurrentHashMap<>();
 	private String token = "";
+	// objects created by this export, per object type and createdKey()
+	private Map<String, Map<String, JSONObject>> createdObjects = new ConcurrentHashMap<>();
 
 	public NahimaManager(String url, String username, String password, boolean interactive)
 			throws IOException, InterruptedException {
@@ -99,6 +103,23 @@ public class NahimaManager extends AbstractRestClient {
 			this.startSessionAndRetrieveToken();
 			this.login();
 		}
+	}
+
+	/**
+	 * Share the record of created objects with other managers working on the same
+	 * export, so that none of them creates an object a second time.
+	 */
+	public void shareCreatedObjects(Map<String, Map<String, JSONObject>> shared) {
+		this.createdObjects = shared;
+	}
+
+	/**
+	 * Different objects may share a name, e.g. two persons searched by last name
+	 * only, so the content is part of the key. Compute it before wrapForCreation,
+	 * which modifies the object.
+	 */
+	private static String createdKey(String name, JSONObject inner) {
+		return name + "\n" + inner;
 	}
 
 	/**
@@ -310,8 +331,10 @@ public class NahimaManager extends AbstractRestClient {
 			}
 
 			// if not existing, continue with uploading
-			String queryUrl = baseQueryUrl + "&original_filename=" + image.getFilename() + "&instance=image";
-			log.debug("Running image upload to URL {}", queryUrl);
+			String queryUrl = baseQueryUrl + "&original_filename="
+					+ URLEncoder.encode(image.getFilename(), StandardCharsets.UTF_8).replace("+", "%20")
+					+ "&instance=image";
+			log.debug("Running image upload to URL {}", redact(queryUrl));
 
 			String imagePath = FileUtility.findValidFilepath(
 					ImageCaptureProperties.assemblePathWithBase(image.getPath(), image.getFilename()),
@@ -857,7 +880,21 @@ public class NahimaManager extends AbstractRestClient {
 
 		JSONObject results = this.resolveStringSearchToOne(name, objectType, false, inner);
 		// TODO: select correct
-		if (results == null) {
+		if (results != null) {
+			return results;
+		}
+
+		Map<String, JSONObject> created = createdObjects.computeIfAbsent(objectType, k -> new ConcurrentHashMap<>());
+		String createdKey = createdKey(name, inner);
+		synchronized (created) {
+			if (created.containsKey(createdKey)) {
+				return created.get(createdKey);
+			}
+			// the cached answer may predate a creation
+			results = this.resolveStringSearchToOne(name, objectType, true, inner);
+			if (results != null) {
+				return results;
+			}
 			// create
 			JSONObject toCreate = wrapForCreation(inner, objectType, mask, pool);
 			JSONObject createdResponse = this.createObjectInNahima(toCreate, objectType);
@@ -880,8 +917,9 @@ public class NahimaManager extends AbstractRestClient {
 				log.error("Created " + objectType + " in Nahima, but did not find it afterwards.");
 				results = createdResponse;
 			}
+			created.put(createdKey, results);
+			return results;
 		}
-		return results;
 	}
 
 	/**
@@ -1026,9 +1064,27 @@ public class NahimaManager extends AbstractRestClient {
 	 */
 	public JSONObject askToCreate(JSONObject inner, String name, String objectType, String mask, JSONObject pool)
 			throws IOException, InterruptedException, SkipSpecimenException, InvocationTargetException {
+		Map<String, JSONObject> created = createdObjects.computeIfAbsent(objectType, k -> new ConcurrentHashMap<>());
+		String createdKey = createdKey(name, inner);
+		// one lock per type: the user is asked once, not once per thread
+		synchronized (created) {
+			JSONObject existing = created.get(createdKey);
+			if (existing != null) {
+				return existing;
+			}
+			JSONObject result = askAndCreate(inner, name, objectType, mask, pool);
+			if (result != null) {
+				created.put(createdKey, result);
+			}
+			return result;
+		}
+	}
+
+	private JSONObject askAndCreate(JSONObject inner, String name, String objectType, String mask, JSONObject pool)
+			throws IOException, InterruptedException, SkipSpecimenException, InvocationTargetException {
 		// ask whether to create the object like this
 		final int[] choice = new int[1];
-		final JSONObject[] resultingObj = new JSONObject[1];
+		final String[] resultingJson = new String[1];
 		JSONObject finalInner = inner;
 		if (interactive) {
 			SwingUtilities.invokeAndWait(new Runnable() {
@@ -1038,21 +1094,28 @@ public class NahimaManager extends AbstractRestClient {
 					dialog.setVisible(true);
 					int result = dialog.getReturnDecision();
 					choice[0] = result;
-					resultingObj[0] = new JSONObject(dialog.getResultingJSON());
+					resultingJson[0] = dialog.getResultingJSON();
 				}
 			});
 			switch (choice[0]) {
 				case VerifyJSONDialog.RETURN_ACCEPT :
-					inner = resultingObj[0];
+					try {
+						inner = new JSONObject(resultingJson[0]);
+					} catch (JSONException e) {
+						log.warn("Edited object is not valid JSON, skipping specimen", e);
+						throw new SkipSpecimenException();
+					}
 					break;
 				case VerifyJSONDialog.RETURN_CHANGE_SEARCH :
 					return askToChangeSearch(name, objectType, inner, mask, pool);
 				case VerifyJSONDialog.RETURN_SKIP :
 					log.debug("NoExport: User requested skip specimen");
 					throw new SkipSpecimenException();
+				default :
+					// the window was closed: that is no permission to create anything
+					log.debug("NoExport: creation dialog closed without a decision");
+					throw new SkipSpecimenException();
 			}
-		} else {
-			resultingObj[0] = inner;
 		}
 		JSONObject toCreate = wrapForCreation(inner, objectType, mask, pool);
 		// It would be simpler to store the created in cache. But well... current
@@ -1101,7 +1164,10 @@ public class NahimaManager extends AbstractRestClient {
 		switch (choice[0]) {
 			case ChooseFromJArrayDialog.RETURN_ACCEPT :
 				log.debug("User chose to accept selection");
-				assert (selection[0] != null && !selection[0].isEmpty());
+				if (selection[0] == null || selection[0].isEmpty()) {
+					log.debug("NoExport: accepted without selecting anything");
+					throw new SkipSpecimenException();
+				}
 				return selection[0];
 			case ChooseFromJArrayDialog.RETURN_SKIP :
 				log.debug("NoExport: User chose to skip specimen");
@@ -1113,7 +1179,8 @@ public class NahimaManager extends AbstractRestClient {
 				log.debug("User chose to change search");
 				return askToChangeSearch(name, objectType, inner, mask, pool);
 			default :
-				throw new RuntimeException("Undefined result type: " + choice[0]);
+				log.debug("NoExport: selection dialog closed without a decision");
+				throw new SkipSpecimenException();
 		}
 	}
 
@@ -1140,6 +1207,10 @@ public class NahimaManager extends AbstractRestClient {
 						"Search for " + objectType, "Change Search", JOptionPane.QUESTION_MESSAGE, null, null, name);
 			}
 		});
+		if (newSearch[0] == null || newSearch[0].trim().isEmpty()) {
+			// cancelled: do not export the specimen with this field silently missing
+			throw new SkipSpecimenException();
+		}
 		return resolveOrCreateInteractive(newSearch[0], objectType, mask, inner, pool, 1);
 	}
 
@@ -1434,6 +1505,8 @@ public class NahimaManager extends AbstractRestClient {
 				countryIso = countryIso.split("-")[0];
 			}
 			parent = resolveCountry(specimen.getCountry(), countryIso);
+		} catch (IOException | InterruptedException e) {
+			throw e;
 		} catch (Exception ignored) {
 		}
 

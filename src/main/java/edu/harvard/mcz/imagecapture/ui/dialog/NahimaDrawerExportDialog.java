@@ -54,11 +54,9 @@ public class NahimaDrawerExportDialog extends JDialog implements ProgressListene
 		// TODO: loop images in folder, create Specimen for them based on the Excel
 		// file.
 		File folder = this.askForFolder();
-		if (folder == null) {
-			return;
-		}
-		File csvFile = FileUtility.askForCSVFile(null);
+		File csvFile = folder == null ? null : FileUtility.askForCSVFile(null);
 		if (csvFile == null) {
+			showResult("Export cancelled.");
 			return;
 		}
 		this.readCSVFile(csvFile);
@@ -67,22 +65,16 @@ public class NahimaDrawerExportDialog extends JDialog implements ProgressListene
 		job.setSpecimenToExport(specimenToExport);
 		job.addProgressListener(this);
 		Thread runningThread = new Thread(() -> {
-			boolean didRunSuccessfully = true;
+			String result;
 			try {
 				job.run();
+				result = job.describeResult();
 			} catch (Exception e) {
-				didRunSuccessfully = false;
 				log.error("Error when running Nahima export job", e);
-				getResultsTextField().setText("Error: " + e.getMessage());
-				getCloseButton().setEnabled(true);
+				Exception cause = job.getLastException() != null ? job.getLastException() : e;
+				result = "Error: " + cause.getMessage();
 			}
-			if (job.getLastException() != null) {
-				didRunSuccessfully = false;
-				getResultsTextField().setText("Error: " + job.getLastException().getMessage());
-			} else if (didRunSuccessfully) {
-				getResultsTextField().setText("Finished processing " + job.getTotalCount() + " Specimen");
-			}
-			getCloseButton().setEnabled(true);
+			showResult(result);
 		});
 		runningThread.start();
 		// TODO: something like
@@ -91,15 +83,16 @@ public class NahimaDrawerExportDialog extends JDialog implements ProgressListene
 	}
 
 	private void readCSVFile(File csvFile) throws IOException, CsvValidationException {
-		CSVReaderHeaderAware reader = new CSVReaderHeaderAware(new FileReader(csvFile));
 		this.csvContent = new ArrayList<>();
-		int numNull = 0;
-		while (numNull < 3) {
-			Map<String, String> values = reader.readMap();
-			if (values != null) {
-				this.csvContent.add(values);
-			} else {
-				numNull += 1;
+		try (CSVReaderHeaderAware reader = new CSVReaderHeaderAware(new FileReader(csvFile))) {
+			int numNull = 0;
+			while (numNull < 3) {
+				Map<String, String> values = reader.readMap();
+				if (values != null) {
+					this.csvContent.add(values);
+				} else {
+					numNull += 1;
+				}
 			}
 		}
 	}
@@ -135,13 +128,21 @@ public class NahimaDrawerExportDialog extends JDialog implements ProgressListene
 		if (containedFiles != null) {
 			for (File fileToCheck : containedFiles) {
 				if (!fileToCheck.isDirectory() && !fileToCheck.isHidden()) {
-					specimens.add(this.translateFile(fileToCheck));
+					Specimen specimen = this.translateFile(fileToCheck);
+					if (specimen != null) {
+						specimens.add(specimen);
+					} else {
+						log.info("Not exporting {}, it is not a drawer image", fileToCheck.getName());
+					}
 				}
 			}
 		}
 		return specimens;
 	}
 
+	/**
+	 * @return the specimen for a drawer image, null for any other file
+	 */
 	private Specimen translateFile(File file) {
 		Specimen specimen = new Specimen();
 		specimen.setHigherOrder("Hymenoptera");
@@ -150,12 +151,16 @@ public class NahimaDrawerExportDialog extends JDialog implements ProgressListene
 		// figure out the drawer
 		Pattern pattern = Pattern.compile("Schulthess_0*(\\d+)\\..*", Pattern.CASE_INSENSITIVE);
 		Matcher matcher = pattern.matcher(file.getName());
-		if (matcher.find()) {
+		if (!matcher.find()) {
+			return null;
+		} else {
 			int drawerNumber = Integer.parseInt(matcher.group(1));
 			// if drawer found, can create the data based on the CSV file
 			specimen.setBarcode("Schulthess Drawer " + matcher.group(1));
 			List<Map<String, String>> relevantCsvRows = this.csvContent.stream()
-					.filter(row -> Integer.parseInt(row.get("Drawer")) == drawerNumber).collect(Collectors.toList());
+					.filter(row -> String.valueOf(drawerNumber)
+							.equals(StringUtils.stripStart(StringUtils.trimToEmpty(row.get("Drawer")), "0")))
+					.collect(Collectors.toList());
 			Set<String> relevantTags = new LinkedHashSet<>();
 			//
 			String[] firstOrderCols = new String[]{"Suborder", "Family", "Subfamily", "Tribe",};
@@ -263,21 +268,28 @@ public class NahimaDrawerExportDialog extends JDialog implements ProgressListene
 		return progressBar;
 	}
 
+	private void showResult(String result) {
+		SwingUtilities.invokeLater(() -> {
+			getResultsTextField().setText(result);
+			getCloseButton().setEnabled(true);
+		});
+	}
+
 	@Override
 	public void progressChanged(int progress) {
-		if (progress == 0) {
-			progress = job.percentComplete();
-		}
-		this.getProgressBar().setValue(progress);
+		// called from the export threads
+		SwingUtilities.invokeLater(() -> {
+			getProgressBar().setValue(progress == 0 ? job.percentComplete() : progress);
 
-		if (job.getStatus() == NahimaExportJob.STATUS_FINISHED) {
-			this.getCloseButton().setEnabled(true);
-		}
+			if (job.getStatus() == NahimaExportJob.STATUS_FINISHED) {
+				getCloseButton().setEnabled(true);
+			}
+		});
 	}
 
 	@Override
 	public void currentWorkStatusChanged(String status) {
-		resultsTextField.setText(this.staticStatusText + "\n" + status);
+		SwingUtilities.invokeLater(() -> getResultsTextField().setText(this.staticStatusText + "\n" + status));
 	}
 
 	private JButton getCloseButton() {

@@ -87,8 +87,9 @@ public class JobSingleBarcodeScan extends AbstractFileScanJob {
 		listeners = new ArrayList<RunnerListener>();
 		// need to ask in main thread
 		Singleton.getSingletonInstance().getMainFrame().setStatusMessage("Selecting file to check.");
+		// no last path on a fresh install
 		fileToCheck = FileUtility.askForImageFile(new File(Singleton.getSingletonInstance().getProperties()
-				.getProperties().getProperty(ImageCaptureProperties.KEY_LASTPATH)));
+				.getProperties().getProperty(ImageCaptureProperties.KEY_LASTPATH, "")));
 	}
 
 	/*

@@ -37,6 +37,7 @@ import edu.harvard.mcz.imagecapture.ui.dialog.*;
 import java.awt.*;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.WindowEvent;
 import java.io.File;
 import java.io.IOException;
 import java.net.URL;
@@ -293,6 +294,7 @@ public class MainFrame extends JFrame implements RunnerListener {
 	private void initialize() {
 		setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
 		this.setDefaultCloseOperation(EXIT_ON_CLOSE);
+		installQuitHandler();
 		this.setSize(new Dimension(1280, 750));
 		this.setPreferredSize(new Dimension(1280, 800));
 		this.setMinimumSize(new Dimension(300, 200));
@@ -413,6 +415,9 @@ public class MainFrame extends JFrame implements RunnerListener {
 			jMenuItemExit.setText("Exit");
 			jMenuItemExit.setMnemonic(KeyEvent.VK_E);
 			jMenuItemExit.addActionListener(e -> {
+				if (!confirmCloseAllRecords()) {
+					return;
+				}
 				ImageCaptureApp.cleanUp();
 				System.out.println("Exit by user from main menu.");
 				ImageCaptureApp.exit(ImageCaptureApp.EXIT_NORMAL);
@@ -896,10 +901,51 @@ public class MainFrame extends JFrame implements RunnerListener {
 		return jPanel1;
 	}
 
+	/**
+	 * Ask for confirmation for every open specimen record with unsaved changes.
+	 *
+	 * @return false if the user wants to keep editing one of them
+	 */
+	private boolean confirmCloseAllRecords() {
+		for (Window window : Window.getWindows()) {
+			if (window instanceof ImageDisplayFrame frame && frame.isVisible() && !frame.confirmClose()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Let the quit command of the operating system (Cmd+Q) ask as well. */
+	private void installQuitHandler() {
+		if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
+			Desktop.getDesktop().setQuitHandler((event, response) -> SwingUtilities.invokeLater(() -> {
+				if (confirmCloseAllRecords()) {
+					ImageCaptureApp.cleanUp();
+					response.performQuit();
+				} else {
+					response.cancelQuit();
+				}
+			}));
+		}
+	}
+
+	@Override
+	protected void processWindowEvent(WindowEvent e) {
+		if (e.getID() == WindowEvent.WINDOW_CLOSING && !confirmCloseAllRecords()) {
+			return;
+		}
+		super.processWindowEvent(e);
+	}
+
 	@Override
 	public void notifyListener(int anEvent, RunnableJob notifyingJob) {
-		jProgressBar.setValue(notifyingJob.percentComplete());
-		log.debug("Debug {}", notifyingJob.percentComplete());
+		// called from job threads
+		int percent = notifyingJob.percentComplete();
+		if (!SwingUtilities.isEventDispatchThread()) {
+			SwingUtilities.invokeLater(() -> jProgressBar.setValue(percent));
+			return;
+		}
+		jProgressBar.setValue(percent);
 		jProgressBar.validate();
 	}
 
@@ -910,6 +956,10 @@ public class MainFrame extends JFrame implements RunnerListener {
 	 *            the message to display on the status bar.
 	 */
 	public void setStatusMessage(String aMessage) {
+		if (!SwingUtilities.isEventDispatchThread()) {
+			SwingUtilities.invokeLater(() -> setStatusMessage(aMessage));
+			return;
+		}
 		int maxLength = 100;
 		if (aMessage.length() < maxLength) {
 			maxLength = aMessage.length();
@@ -923,9 +973,13 @@ public class MainFrame extends JFrame implements RunnerListener {
 
 	public void setSpecimenBrowseList(Map<String, Object> criteria, int limit, int offset) {
 		Singleton.getSingletonInstance().getMainFrame().setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-		slb = new SpecimenBrowser(criteria, true, limit, offset);
-		this.adaptJpanelToSpecimenBrowser(slb);
-		Singleton.getSingletonInstance().getMainFrame().setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+		try {
+			slb = new SpecimenBrowser(criteria, true, limit, offset);
+			this.adaptJpanelToSpecimenBrowser(slb);
+		} finally {
+			Singleton.getSingletonInstance().getMainFrame()
+					.setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+		}
 	}
 
 	public void adaptJpanelToSpecimenBrowser(SpecimenBrowser slb) {
@@ -941,7 +995,7 @@ public class MainFrame extends JFrame implements RunnerListener {
 			jMenuItemBrowseSpecimens.setEnabled(true);
 			jMenuItemBrowseImages.setEnabled(true);
 		}
-		setStatusMessage("Found " + slb.getRowCount() + " matching specimens");
+		setStatusMessage("Found " + slb.getTotalCount() + " matching specimens");
 	}
 
 	/**
@@ -1179,8 +1233,10 @@ public class MainFrame extends JFrame implements RunnerListener {
 				try {
 					dialog = new NahimaDrawerExportDialog(thisMainFrame);
 					dialog.setVisible(true);
-				} catch (CsvValidationException | IOException e) {
-					e.printStackTrace();
+				} catch (CsvValidationException | IOException | RuntimeException e) {
+					log.error("Nahima drawer export failed", e);
+					JOptionPane.showMessageDialog(thisMainFrame, "Drawer export failed: " + e.getMessage(),
+							"Nahima Drawer Export", JOptionPane.ERROR_MESSAGE);
 				}
 			});
 		}

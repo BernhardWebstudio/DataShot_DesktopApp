@@ -388,8 +388,15 @@ abstract public class AbstractFileScanJob implements RunnableJob, Runnable {
 		}
 
 		image.setRawBarcode(barcode);
-		counter.logBarcode(barcode);
+		// whether there already was a record for this image, for the report counts
+		boolean existingImageRecord = reattach;
 		if (isSpecimenImage) {
+			// only real catalog numbers take part in the sequence analysis
+			if (matcher.matchesPattern(barcode)) {
+				counter.logBarcode(barcode);
+			} else if (matcher.matchesPattern(exifComment)) {
+				counter.logBarcode(exifComment);
+			}
 			AbstractFileScanJob.createDatabaseRecordForSpecimen(containedFile, counter, image, barcode, exifComment,
 					parser, labelRead, state, locks);
 			// reattach as we force a save by having cascade= all
@@ -407,7 +414,9 @@ abstract public class AbstractFileScanJob implements RunnableJob, Runnable {
 		// Create md5hash of image file, persist with image
 		if (image.getMd5sum() == null || image.getMd5sum().length() == 0) {
 			try {
-				image.setMd5sum(DigestUtils.md5Hex(new FileInputStream(containedFile)));
+				try (FileInputStream in = new FileInputStream(containedFile)) {
+					image.setMd5sum(DigestUtils.md5Hex(in));
+				}
 			} catch (IOException e) {
 				log.error(e.getMessage());
 			}
@@ -417,7 +426,11 @@ abstract public class AbstractFileScanJob implements RunnableJob, Runnable {
 				// Update image file record
 				imageLifeCycle.attachDirty(image);
 				log.debug("Updated " + image);
-				counter.incrementFilesUpdated();
+				if (existingImageRecord) {
+					counter.incrementFilesUpdated();
+				} else {
+					counter.incrementFilesDatabased();
+				}
 			} else {
 				// *** Save a database record of the image file.
 				imageLifeCycle.persist(image);
@@ -502,6 +515,8 @@ abstract public class AbstractFileScanJob implements RunnableJob, Runnable {
 		} else {
 			lock.lock();
 		}
+		// only a specimen which exists in the database may be linked to the image
+		boolean specimenInDatabase = false;
 		try {
 			SpecimenLifeCycle specimenLifeCycle = new SpecimenLifeCycle();
 			List<Specimen> existingSpecimens = specimenLifeCycle.findByBarcode(s.getBarcode());
@@ -585,6 +600,7 @@ abstract public class AbstractFileScanJob implements RunnableJob, Runnable {
 			try {
 				// *** Save a database record of the specimen.
 				specimenLifeCycle.persist(s);
+				specimenInDatabase = true;
 				counter.incrementSpecimenDatabased();
 				s.attachNewPart();
 			} catch (SpecimenExistsException e) {
@@ -598,6 +614,7 @@ abstract public class AbstractFileScanJob implements RunnableJob, Runnable {
 					List<Specimen> checkResult = specimenLifeCycle.findByBarcode(barcode);
 					if (checkResult.size() == 1) {
 						s = checkResult.get(0);
+						specimenInDatabase = true;
 					}
 				} catch (Exception e2) {
 					s = null; // so that saving the image record doesn't fail on trying to
@@ -616,6 +633,7 @@ abstract public class AbstractFileScanJob implements RunnableJob, Runnable {
 					List<Specimen> checkResult = specimenLifeCycle.findByBarcode(barcode);
 					if (checkResult.size() == 1) {
 						s = checkResult.get(0);
+						specimenInDatabase = true;
 						counter.incrementSpecimenExisting();
 					} else {
 						counter.incrementFilesFailed();
@@ -675,7 +693,7 @@ abstract public class AbstractFileScanJob implements RunnableJob, Runnable {
 				lock.unlock();
 			}
 		}
-		if (s != null) {
+		if (s != null && specimenInDatabase) {
 			image.setSpecimen(s);
 		}
 	}

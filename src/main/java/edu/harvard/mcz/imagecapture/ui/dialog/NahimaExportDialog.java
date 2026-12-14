@@ -46,22 +46,16 @@ public class NahimaExportDialog extends JDialog implements ProgressListener, Gui
 		}
 		job.addProgressListener(this);
 		Thread runningThread = new Thread(() -> {
-			boolean didRunSuccessfully = true;
+			String result;
 			try {
 				job.run();
+				result = job.describeResult();
 			} catch (Exception e) {
-				didRunSuccessfully = false;
 				log.error("Error when running Nahima export job", e);
-				getResultsTextField().setText("Error: " + e.getMessage());
-				getCloseButton().setEnabled(true);
+				Exception cause = job.getLastException() != null ? job.getLastException() : e;
+				result = "Error: " + cause.getMessage();
 			}
-			if (job.getLastException() != null) {
-				didRunSuccessfully = false;
-				getResultsTextField().setText("Error: " + job.getLastException().getMessage());
-			} else if (didRunSuccessfully) {
-				getResultsTextField().setText("Finished processing " + job.getTotalCount() + " Specimen");
-			}
-			getCloseButton().setEnabled(true);
+			showResult(result);
 		});
 		runningThread.start();
 		// TODO: something like
@@ -106,21 +100,28 @@ public class NahimaExportDialog extends JDialog implements ProgressListener, Gui
 		return progressBar;
 	}
 
+	private void showResult(String result) {
+		SwingUtilities.invokeLater(() -> {
+			getResultsTextField().setText(result);
+			getCloseButton().setEnabled(true);
+		});
+	}
+
 	@Override
 	public void progressChanged(int progress) {
-		if (progress == 0) {
-			progress = job.percentComplete();
-		}
-		this.getProgressBar().setValue(progress);
+		// called from the export threads
+		SwingUtilities.invokeLater(() -> {
+			getProgressBar().setValue(progress == 0 ? job.percentComplete() : progress);
 
-		if (job.getStatus() == NahimaExportJob.STATUS_FINISHED) {
-			this.getCloseButton().setEnabled(true);
-		}
+			if (job.getStatus() == NahimaExportJob.STATUS_FINISHED) {
+				getCloseButton().setEnabled(true);
+			}
+		});
 	}
 
 	@Override
 	public void currentWorkStatusChanged(String status) {
-		resultsTextField.setText(this.staticStatusText + "\n" + status);
+		SwingUtilities.invokeLater(() -> getResultsTextField().setText(this.staticStatusText + "\n" + status));
 	}
 
 	private JButton getCloseButton() {

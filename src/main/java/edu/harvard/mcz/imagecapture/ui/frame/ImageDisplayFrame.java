@@ -37,6 +37,7 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
@@ -113,6 +114,8 @@ public class ImageDisplayFrame extends JFrame {
 
 	private JButton templatePicker = null;
 	private JButton btnVerbatimtranscription;
+
+	private SpecimenDetailsViewPane detailsPane = null;
 
 	/**
 	 * This is the default constructor
@@ -399,7 +402,23 @@ public class ImageDisplayFrame extends JFrame {
 		}
 	}
 
+	/**
+	 * @return false if unsaved specimen edits exist and the user wants to keep them
+	 */
+	public boolean confirmClose() {
+		return detailsPane == null || detailsPane.confirmDiscardChanges();
+	}
+
+	@Override
+	protected void processWindowEvent(WindowEvent e) {
+		if (e.getID() == WindowEvent.WINDOW_CLOSING && !confirmClose()) {
+			return;
+		}
+		super.processWindowEvent(e);
+	}
+
 	public void setWest(JPanel westPanel) {
+		detailsPane = westPanel instanceof SpecimenDetailsViewPane pane ? pane : null;
 		jContentPane.removeAll();
 		jContentPane.setLayout(new MigLayout("wrap 2, fill, insets 0", "[grow]", "[grow]"));
 		JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);

@@ -1,0 +1,8 @@
+plugin:
+  name: datashot
+
+# Registers the event type that DataShot posts after each export
+# (NahimaExportJob.EXPORT_EVENT_TYPE).
+custom_events:
+  DATASHOT_EXPORT:
+    user: true

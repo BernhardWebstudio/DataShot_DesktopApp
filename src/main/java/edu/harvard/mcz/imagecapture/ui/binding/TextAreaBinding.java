@@ -1,7 +1,5 @@
 package edu.harvard.mcz.imagecapture.ui.binding;
 
-import java.awt.event.KeyAdapter;
-import java.awt.event.KeyEvent;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import javax.swing.JTextArea;
@@ -43,13 +41,6 @@ public class TextAreaBinding<T> implements Binding<T> {
 
 			@Override
 			public void changedUpdate(DocumentEvent e) {
-				notifyDirty();
-			}
-		});
-
-		this.textArea.addKeyListener(new KeyAdapter() {
-			@Override
-			public void keyTyped(KeyEvent e) {
 				notifyDirty();
 			}
 		});

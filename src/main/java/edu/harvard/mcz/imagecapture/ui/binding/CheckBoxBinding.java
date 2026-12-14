@@ -1,7 +1,5 @@
 package edu.harvard.mcz.imagecapture.ui.binding;
 
-import java.awt.event.KeyAdapter;
-import java.awt.event.KeyEvent;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 import javax.swing.JCheckBox;
@@ -31,15 +29,6 @@ public class CheckBoxBinding<T> implements Binding<T> {
 		this.checkBox.addItemListener(e -> {
 			if (context != null && !context.isUpdating()) {
 				context.markDirty();
-			}
-		});
-
-		this.checkBox.addKeyListener(new KeyAdapter() {
-			@Override
-			public void keyTyped(KeyEvent e) {
-				if (context != null && !context.isUpdating()) {
-					context.markDirty();
-				}
 			}
 		});
 	}

@@ -16,7 +16,7 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.Executors;
+import java.util.regex.Pattern;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.slf4j.Logger;
@@ -33,7 +33,18 @@ public abstract class AbstractRestClient {
 				.headersTimeout(Duration.ofMinutes(10)) // Upload processing in Fylr can exceed 2 minutes before headers
 														// are returned
 				.readTimeout(Duration.ofMinutes(2)); // Timeout for single reads
-		httpClient = builder.executor(Executors.newFixedThreadPool(8)).connectTimeout(Duration.ofSeconds(120)).build();
+		// the default executor: a fixed pool per client was never shut down
+		httpClient = builder.connectTimeout(Duration.ofSeconds(120)).build();
+	}
+
+	private static final Pattern SECRETS = Pattern
+			.compile("((?:password|client_secret|token)(?:=|\"\\s*:\\s*\"))[^&\"\\s,}]+");
+
+	/**
+	 * Remove passwords and tokens from a text before it is written to the log
+	 */
+	protected static String redact(String text) {
+		return text == null ? null : SECRETS.matcher(text).replaceAll("$1***");
 	}
 
 	private static String buildFormDataFromMap(Map<String, String> data) {
@@ -68,6 +79,8 @@ public abstract class AbstractRestClient {
 		final HttpURLConnection con = (HttpURLConnection) obj.openConnection();
 
 		con.setRequestMethod("GET");
+		con.setConnectTimeout((int) Duration.ofSeconds(30).toMillis());
+		con.setReadTimeout((int) Duration.ofMinutes(2).toMillis());
 		con.setRequestProperty("Content-Type", "application/json");
 		con.setRequestProperty("Accept-Charset", "UTF-8");
 		// OpenStreetMap requires a personal User Agent:
@@ -81,24 +94,24 @@ public abstract class AbstractRestClient {
 			}
 		}
 
-		BufferedReader in = new BufferedReader(new InputStreamReader(con.getInputStream(), StandardCharsets.UTF_8));
-		String inputLine;
 		StringBuilder response = new StringBuilder();
-
-		while ((inputLine = in.readLine()) != null) {
-			response.append(inputLine);
+		try (BufferedReader in = new BufferedReader(
+				new InputStreamReader(con.getInputStream(), StandardCharsets.UTF_8))) {
+			String inputLine;
+			while ((inputLine = in.readLine()) != null) {
+				response.append(inputLine);
+			}
 		}
-		in.close();
 
 		if (con.getResponseCode() != 200) {
 			log.error("Error on request. Response code: " + con.getResponseCode() + ", message: "
-					+ con.getResponseMessage() + ", response: " + response);
+					+ con.getResponseMessage() + ", response: " + redact(response.toString()));
 			return null;
 		}
 
 		con.disconnect();
 
-		log.debug("Response of put request: " + response);
+		log.debug("Response of get request: " + redact(response.toString()));
 
 		return response.toString();
 	}
@@ -137,7 +150,7 @@ public abstract class AbstractRestClient {
 	 */
 	protected String postRequest(String url, String data, Map<String, String> headers)
 			throws IOException, InterruptedException {
-		log.debug("Posting request to " + url + " with data " + data);
+		log.debug("Posting request to " + redact(url) + " with data " + redact(data));
 		HttpRequest.Builder builder = HttpRequest.newBuilder().POST(HttpRequest.BodyPublishers.ofString(data))
 				.uri(URI.create(url)).setHeader("User-Agent", "DataShot " + ImageCaptureApp.getAppVersion()) // add
 																												// request
@@ -155,7 +168,7 @@ public abstract class AbstractRestClient {
 		HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
 		// System.out.println(response.statusCode());
-		log.debug("Response of post request: " + response.body());
+		log.debug("Response of post request: " + redact(response.body()));
 
 		return response.body();
 	}
@@ -209,7 +222,7 @@ public abstract class AbstractRestClient {
 	 */
 	protected String putRequest(String url, String data, Map<String, String> headers)
 			throws IOException, InterruptedException {
-		log.debug("Putting request to " + url + " with data " + data);
+		log.debug("Putting request to " + redact(url) + " with data " + redact(data));
 		HttpRequest.Builder builder = HttpRequest.newBuilder().PUT(HttpRequest.BodyPublishers.ofString(data))
 				.uri(URI.create(url)).setHeader("User-Agent", "DataShot " + ImageCaptureApp.getAppVersion()) // add
 																												// request
@@ -226,7 +239,7 @@ public abstract class AbstractRestClient {
 
 		HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
-		log.debug("Response of put request: " + response.body());
+		log.debug("Response of put request: " + redact(response.body()));
 		// System.out.println(response.statusCode());
 		return response.body();
 	}
@@ -295,7 +308,7 @@ public abstract class AbstractRestClient {
 			log.error("Error", e);
 		}
 
-		log.debug("Fetched obj=" + obj);
+		log.debug("Fetched obj=" + redact(String.valueOf(obj)));
 
 		if (obj != null) {
 			if (obj.length() > 0) {

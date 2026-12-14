@@ -27,6 +27,9 @@ import edu.harvard.mcz.imagecapture.ui.ValidatingTableCellEditor;
 import edu.harvard.mcz.imagecapture.ui.tablemodel.DeterminationTableModel;
 import java.awt.*;
 import java.awt.event.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.Objects;
 import javax.swing.*;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +58,7 @@ public class DeterminationFrame extends JFrame {
 	private JLabel lblFillInVerbatim;
 
 	private DeterminationFrame thisFrame;
+	private Runnable onChange;
 
 	/**
 	 * This is the default constructor
@@ -89,7 +93,16 @@ public class DeterminationFrame extends JFrame {
 		determinationsModel = new DeterminationTableModel(aSpecimen.getDeterminations());
 		specimen = aSpecimen;
 		initialize();
-		jButtonAdd.setEnabled(true);
+		jButtonAdd.setEnabled(aSpecimen.isEditable());
+	}
+
+	/**
+	 * @param listener
+	 *            run whenever a determination is added, edited or deleted
+	 */
+	public void setOnChange(Runnable listener) {
+		this.onChange = listener;
+		determinationsModel.addTableModelListener(e -> listener.run());
 	}
 
 	public void setSpecimen(Specimen aSpecimen) {
@@ -155,7 +168,31 @@ public class DeterminationFrame extends JFrame {
 	 */
 	private JTable getJTable() {
 		if (jTableDeterminations == null) {
-			jTableDeterminations = new JTable();
+			jTableDeterminations = new JTable() {
+				@Override
+				public boolean isCellEditable(int row, int column) {
+					// edits of a locked specimen could never be saved
+					return (specimen == null || specimen.isEditable()) && super.isCellEditable(row, column);
+				}
+
+				@Override
+				public void setValueAt(Object value, int row, int column) {
+					String before = Objects.toString(getValueAt(row, column), "");
+					super.setValueAt(value, row, column);
+					if (onChange != null && !before.equals(Objects.toString(getValueAt(row, column), ""))) {
+						onChange.run();
+					}
+				}
+			};
+			// closing the window must not drop the cell which is being edited
+			addWindowListener(new WindowAdapter() {
+				@Override
+				public void windowClosing(WindowEvent e) {
+					if (jTableDeterminations.isEditing()) {
+						jTableDeterminations.getCellEditor().stopCellEditing();
+					}
+				}
+			});
 			jTableDeterminations.setModel(determinationsModel);
 
 			// allie change
@@ -172,7 +209,14 @@ public class DeterminationFrame extends JFrame {
 				@Override
 				public void mousePressed(MouseEvent e) {
 					if (e.isPopupTrigger()) {
-						clickedOnDetsRow = ((JTable) e.getComponent()).getSelectedRow();
+						if (jTableDeterminations.isEditing()) {
+							jTableDeterminations.getCellEditor().cancelCellEditing();
+						}
+						// act on the row under the mouse, not on an earlier selection
+						clickedOnDetsRow = jTableDeterminations.rowAtPoint(e.getPoint());
+						if (clickedOnDetsRow >= 0) {
+							jTableDeterminations.setRowSelectionInterval(clickedOnDetsRow, clickedOnDetsRow);
+						}
 						jPopupDets.show(e.getComponent(), e.getX(), e.getY());
 					}
 				}
@@ -180,7 +224,14 @@ public class DeterminationFrame extends JFrame {
 				@Override
 				public void mouseReleased(MouseEvent e) {
 					if (e.isPopupTrigger()) {
-						clickedOnDetsRow = ((JTable) e.getComponent()).getSelectedRow();
+						if (jTableDeterminations.isEditing()) {
+							jTableDeterminations.getCellEditor().cancelCellEditing();
+						}
+						// act on the row under the mouse, not on an earlier selection
+						clickedOnDetsRow = jTableDeterminations.rowAtPoint(e.getPoint());
+						if (clickedOnDetsRow >= 0) {
+							jTableDeterminations.setRowSelectionInterval(clickedOnDetsRow, clickedOnDetsRow);
+						}
 						jPopupDets.show(e.getComponent(), e.getX(), e.getY());
 					}
 				}
@@ -192,7 +243,9 @@ public class DeterminationFrame extends JFrame {
 				public void actionPerformed(ActionEvent e) {
 					try {
 						log.debug("Debug {}", clickedOnDetsRow);
-						if (clickedOnDetsRow >= 0) {
+						if (specimen != null && !specimen.isEditable()) {
+							JOptionPane.showMessageDialog(thisFrame, "This Specimen cannot be edited.");
+						} else if (clickedOnDetsRow >= 0) {
 							int ok = JOptionPane.showConfirmDialog(thisFrame, "Delete the selected determination?",
 									"Delete Determination", JOptionPane.OK_CANCEL_OPTION);
 							if (ok == JOptionPane.OK_OPTION) {

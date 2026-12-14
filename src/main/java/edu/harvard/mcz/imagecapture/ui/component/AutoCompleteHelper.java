@@ -133,7 +133,9 @@ public class AutoCompleteHelper {
 				@Override
 				public void focusLost(FocusEvent e) {
 					String text = editor.getText();
-					if (comboBox.getSelectedItem() == null || !comboBox.getSelectedItem().toString().equals(text)) {
+					Object selected = comboBox.getSelectedItem();
+					// merely leaving an empty box is not a change
+					if (selected == null ? !text.isEmpty() : !selected.toString().equals(text)) {
 						comboBox.setSelectedItem(text);
 					}
 				}
@@ -180,6 +182,18 @@ public class AutoCompleteHelper {
 			this.comboBox = comboBox;
 		}
 
+		/**
+		 * Keep the selection of the combo box in step with the typed text. Not for
+		 * table cell editors: there a change of the selection ends the editing, so the
+		 * first typed letter would commit the first suggestion. The cell editor takes
+		 * the typed text when editing stops.
+		 */
+		private void syncSelection(Object value) {
+			if (!Boolean.TRUE.equals(comboBox.getClientProperty("JComboBox.isTableCellEditor"))) {
+				comboBox.setSelectedItem(value);
+			}
+		}
+
 		@Override
 		public void remove(FilterBypass fb, int offset, int length) throws BadLocationException {
 			if (adjusting) {
@@ -191,7 +205,7 @@ public class AutoCompleteHelper {
 				String remaining = fb.getDocument().getText(0, fb.getDocument().getLength());
 				adjusting = true;
 				try {
-					comboBox.setSelectedItem(remaining);
+					syncSelection(remaining);
 				} finally {
 					adjusting = false;
 				}
@@ -222,7 +236,7 @@ public class AutoCompleteHelper {
 					String remaining = fb.getDocument().getText(0, fb.getDocument().getLength());
 					adjusting = true;
 					try {
-						comboBox.setSelectedItem(remaining);
+						syncSelection(remaining);
 					} finally {
 						adjusting = false;
 					}
@@ -249,7 +263,7 @@ public class AutoCompleteHelper {
 					String updated = fb.getDocument().getText(0, fb.getDocument().getLength());
 					adjusting = true;
 					try {
-						comboBox.setSelectedItem(updated);
+						syncSelection(updated);
 					} finally {
 						adjusting = false;
 					}
@@ -312,11 +326,7 @@ public class AutoCompleteHelper {
 				try {
 					fb.replace(0, currentText.length(), completion, attrs);
 					if (comboBox != null) {
-						if (completion.equals(matchedString)) {
-							comboBox.setSelectedItem(matchedItem);
-						} else {
-							comboBox.setSelectedItem(completion);
-						}
+						syncSelection(completion.equals(matchedString) ? matchedItem : completion);
 					}
 				} finally {
 					adjusting = false;
@@ -339,7 +349,7 @@ public class AutoCompleteHelper {
 					String updated = fb.getDocument().getText(0, fb.getDocument().getLength());
 					adjusting = true;
 					try {
-						comboBox.setSelectedItem(updated);
+						syncSelection(updated);
 					} finally {
 						adjusting = false;
 					}

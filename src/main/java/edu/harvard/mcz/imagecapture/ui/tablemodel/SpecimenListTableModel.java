@@ -21,6 +21,7 @@ package edu.harvard.mcz.imagecapture.ui.tablemodel;
 import edu.harvard.mcz.imagecapture.entity.Specimen;
 import edu.harvard.mcz.imagecapture.ui.frame.SpecimenDetailsViewPane;
 import java.util.List;
+import java.util.Objects;
 import javax.swing.table.AbstractTableModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -89,6 +90,27 @@ public class SpecimenListTableModel extends AbstractTableModel {
 			return null;
 		}
 		return specimens.get(rowIndex);
+	}
+
+	/**
+	 * Show the saved values of a specimen in its row.
+	 */
+	public void updateSpecimen(int rowIndex, Specimen saved) {
+		Specimen current = getSpecimenAt(rowIndex);
+		if (current == null || saved == null || !Objects.equals(current.getSpecimenId(), saved.getSpecimenId())) {
+			return;
+		}
+		// table rows are lightweight projections: keep them that way, so that opening
+		// the row again loads the current record
+		specimens.set(rowIndex,
+				current.isFullyLoaded()
+						? saved
+						: new Specimen(saved.getSpecimenId(), saved.getBarcode(), saved.getWorkFlowStatus(),
+								saved.getFamily(), saved.getSubfamily(), saved.getTribe(), saved.getGenus(),
+								saved.getSpecificEpithet(), saved.getSubspecificEpithet(), saved.getCountry(),
+								saved.getPrimaryDivison(), saved.getVerbatimLocality(), saved.getCollection(),
+								saved.getFirstNumberWithType("Collection Number")));
+		fireTableRowsUpdated(rowIndex, rowIndex);
 	}
 
 	/*

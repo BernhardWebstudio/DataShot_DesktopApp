@@ -229,7 +229,10 @@ public class SpecimenPartAttributeDialog extends JDialog {
 			@Override
 			public void mousePressed(MouseEvent e) {
 				if (e.isPopupTrigger()) {
-					clickedOnRow = ((JTable) e.getComponent()).getSelectedRow();
+					clickedOnRow = ((JTable) e.getComponent()).rowAtPoint(e.getPoint());
+					if (clickedOnRow >= 0) {
+						((JTable) e.getComponent()).setRowSelectionInterval(clickedOnRow, clickedOnRow);
+					}
 					popupMenu.show(e.getComponent(), e.getX(), e.getY());
 				}
 			}
@@ -237,7 +240,10 @@ public class SpecimenPartAttributeDialog extends JDialog {
 			@Override
 			public void mouseReleased(MouseEvent e) {
 				if (e.isPopupTrigger()) {
-					clickedOnRow = ((JTable) e.getComponent()).getSelectedRow();
+					clickedOnRow = ((JTable) e.getComponent()).rowAtPoint(e.getPoint());
+					if (clickedOnRow >= 0) {
+						((JTable) e.getComponent()).setRowSelectionInterval(clickedOnRow, clickedOnRow);
+					}
 					popupMenu.show(e.getComponent(), e.getX(), e.getY());
 				}
 			}

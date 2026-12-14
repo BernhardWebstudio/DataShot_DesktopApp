@@ -83,6 +83,19 @@ public class FormBindingContext<T> {
 	}
 
 	/**
+	 * Reads only the values of read-only bindings from the given entity.
+	 */
+	public void readReadOnlyFrom(T source) {
+		boolean prevUpdating = updating;
+		updating = true;
+		try {
+			bindings.stream().filter(Binding::isReadOnly).forEach(binding -> binding.readFrom(source));
+		} finally {
+			updating = prevUpdating;
+		}
+	}
+
+	/**
 	 * Writes values from all registered UI components into the target entity
 	 * instance.
 	 *
@@ -373,9 +386,13 @@ public class FormBindingContext<T> {
 					if (ensureEmptyOption && !Arrays.stream(items).anyMatch(""::equals)) {
 						comboBox.addItem("");
 					}
-					if (currentSelected != null) {
-						comboBox.setSelectedItem(currentSelected);
+					// Restore also an empty selection: keeping the first item of the new model
+					// would be saved as if the user had chosen it.
+					if (currentSelected != null && !comboBox.isEditable()
+							&& ((DefaultComboBoxModel<String>) comboBox.getModel()).getIndexOf(currentSelected) < 0) {
+						comboBox.addItem((String) currentSelected);
 					}
+					comboBox.setSelectedItem(currentSelected);
 				} finally {
 					updating = prevUpdating;
 				}

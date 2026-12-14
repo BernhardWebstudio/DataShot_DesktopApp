@@ -64,10 +64,9 @@ public class ICImageLifeCycle extends GenericLifeCycle<ICImage> {
 			session.beginTransaction();
 			List<ICImage> results = null;
 			try {
-				results = (List<ICImage>) session
-						.createQuery("From ICImage i where specimen is null and drawerNumber = '" + aDrawerNumber.trim()
-								+ "' order by i.filename")
-						.list();
+				results = session.createQuery(
+						"From ICImage i where specimen is null and drawerNumber = :drawerNumber order by i.filename",
+						ICImage.class).setParameter("drawerNumber", aDrawerNumber.trim()).list();
 				log.debug("find all successful, result size: " + results.size());
 				session.getTransaction().commit();
 			} catch (HibernateException e) {

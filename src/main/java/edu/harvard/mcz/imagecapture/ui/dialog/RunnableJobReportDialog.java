@@ -18,15 +18,16 @@
  */
 package edu.harvard.mcz.imagecapture.ui.dialog;
 
-import edu.harvard.mcz.imagecapture.Singleton;
 import edu.harvard.mcz.imagecapture.jobs.RunnableJobError;
 import edu.harvard.mcz.imagecapture.jobs.RunnableJobErrorTableModel;
 import java.awt.*;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
+import java.io.File;
 import java.io.IOException;
-import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -275,60 +276,36 @@ public class RunnableJobReportDialog extends JDialog {
 	 * Save the report into a csv file
 	 */
 	protected void serializeTableModel() {
-		PrintWriter out = null;
-		CSVPrinter writer = null;
-		try {
-			int cols = jTable.getModel().getColumnCount();
-			CSVFormat csvFormat = CSVFormat.DEFAULT.withQuoteMode(QuoteMode.ALL)
-					.withHeaderComments(jTextArea.getText());
-			TableModel model = jTable.getModel();
-			csvFormat = CSVFormat.DEFAULT.withQuoteMode(QuoteMode.ALL).withCommentMarker('*')
-					.withHeaderComments(jTextArea.getText());
-			ArrayList<String> titles = new ArrayList<String>();
-			for (int i = 0; i < cols; i++) {
-				titles.add(i, model.getColumnName(i));
-			}
+		int cols = jTable.getModel().getColumnCount();
+		TableModel model = jTable.getModel();
+		CSVFormat csvFormat = CSVFormat.DEFAULT.withQuoteMode(QuoteMode.ALL).withCommentMarker('*')
+				.withHeaderComments(jTextArea.getText());
+		ArrayList<String> titles = new ArrayList<String>();
+		for (int i = 0; i < cols; i++) {
+			titles.add(i, model.getColumnName(i));
+		}
+		csvFormat = csvFormat.withHeader(titles.toArray(new String[0]));
 
-			csvFormat = csvFormat.withHeader(titles.toArray(new String[0]));
-
-			log.debug("Text in text area {}", jTextArea.getText());
-			log.debug("CSV Header comments {}", csvFormat.getHeaderComments());
-
-			Date now = new Date();
-			SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy.MM.dd_HH.mm.ss");
-			String time = dateFormat.format(now);
-			String filename = "jobreport_" + time + ".csv";
-			out = new PrintWriter(filename);
-
-			writer = new CSVPrinter(out, csvFormat);
-			writer.flush();
-
-			int rows = jTable.getModel().getRowCount();
+		String time = new SimpleDateFormat("yyyy.MM.dd_HH.mm.ss").format(new Date());
+		File file = new File("jobreport_" + time + ".csv").getAbsoluteFile();
+		// not a PrintWriter, which would hide write errors
+		try (CSVPrinter writer = new CSVPrinter(Files.newBufferedWriter(file.toPath(), StandardCharsets.UTF_8),
+				csvFormat)) {
+			int rows = model.getRowCount();
 			for (int i = 0; i < rows; i++) {
-				ArrayList<String> values = new ArrayList<String>();
+				ArrayList<Object> values = new ArrayList<>();
 				for (int col = 0; col < cols; col++) {
-					values.add((String) jTable.getModel().getValueAt(i, col));
+					values.add(model.getValueAt(i, col));
 				}
-
 				writer.printRecord(values);
 			}
 			writer.flush();
-			writer.close();
-			JOptionPane.showMessageDialog(Singleton.getSingletonInstance().getMainFrame(),
-					"Saved report to file: " + filename, "Report to CSV file", JOptionPane.INFORMATION_MESSAGE);
+			JOptionPane.showMessageDialog(this, "Saved report to file: " + file, "Report to CSV file",
+					JOptionPane.INFORMATION_MESSAGE);
 		} catch (IOException e) {
 			log.error("Error", e);
-		} finally {
-			try {
-				out.close();
-			} catch (Exception e) {
-				log.error("Error", e);
-			}
-			try {
-				writer.close();
-			} catch (Exception e) {
-				log.error("Error", e);
-			}
+			JOptionPane.showMessageDialog(this, "Could not save report to " + file + ": " + e.getMessage(),
+					"Report to CSV file", JOptionPane.ERROR_MESSAGE);
 		}
 	}
 

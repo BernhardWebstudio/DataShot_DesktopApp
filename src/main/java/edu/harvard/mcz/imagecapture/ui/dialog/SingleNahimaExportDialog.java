@@ -23,6 +23,8 @@ public class SingleNahimaExportDialog extends JDialog {
 	private void initialize() {
 		this.setTitle("Export 1 Specimen to Nahima");
 		this.setContentPane(getJContentPane());
+		// barcode scanners finish with Enter
+		this.getRootPane().setDefaultButton(getDoExportButton());
 		this.setPreferredSize(new Dimension(350, 100));
 		this.pack();
 	}
@@ -44,7 +46,12 @@ public class SingleNahimaExportDialog extends JDialog {
 		if (doExportButton == null) {
 			doExportButton = new JButton("Export");
 			doExportButton.addActionListener(actionEvent -> {
-				NahimaExportDialog dialog = new NahimaExportDialog(parent, barcodeEnterField.getText());
+				String barcode = getBarcodeEntryField().getText().trim();
+				if (barcode.isEmpty()) {
+					JOptionPane.showMessageDialog(this, "Please enter the barcode of the specimen to export.");
+					return;
+				}
+				NahimaExportDialog dialog = new NahimaExportDialog(parent, barcode);
 				dialog.setVisible(true);
 				setVisible(false);
 			});

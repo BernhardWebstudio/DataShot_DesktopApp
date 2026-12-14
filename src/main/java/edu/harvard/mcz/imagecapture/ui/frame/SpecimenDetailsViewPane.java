@@ -29,7 +29,6 @@ import edu.harvard.mcz.imagecapture.entity.*;
 import edu.harvard.mcz.imagecapture.entity.Number;
 import edu.harvard.mcz.imagecapture.entity.fixed.*;
 import edu.harvard.mcz.imagecapture.exceptions.SaveFailedException;
-import edu.harvard.mcz.imagecapture.interfaces.CloseListener;
 import edu.harvard.mcz.imagecapture.interfaces.CloseType;
 import edu.harvard.mcz.imagecapture.lifecycle.*;
 import edu.harvard.mcz.imagecapture.ui.ButtonEditor;
@@ -148,6 +147,8 @@ public class SpecimenDetailsViewPane extends JPanel {
 	private JTextField jTextFieldLastUpdatedBy;
 	private JTextField jTextFieldDateLastUpdated;
 	private boolean isVerified = true;
+	// true while the form is being filled from the model, which is not a user edit
+	private boolean loading = false;
 	private JTextField jTextFieldImageCount;
 	private JTextField jTextFieldMigrationStatus;
 	private JLabel jLabelDBId;
@@ -202,6 +203,7 @@ public class SpecimenDetailsViewPane extends JPanel {
 		SpecimenLifeCycle s = new SpecimenLifeCycle();
 		setStateToClean();
 		boolean wasFromCache = false;
+		loading = true;
 		try {
 			if (specimen != null && specimen.getSpecimenId() != null && !specimen.isFullyLoaded()) {
 				Specimen full = SpecimenCache.get(specimen.getSpecimenId());
@@ -245,6 +247,7 @@ public class SpecimenDetailsViewPane extends JPanel {
 			HibernateUtil.restartSessionFactory();
 			this.setVisible(false);
 		}
+		loading = false;
 		boolean fromCache = wasFromCache || (specimenController != null && specimenController.isLoadedFromCache());
 		if (fromCache && dataLoadedSuccessfully && specimen != null && specimen.getSpecimenId() != null) {
 			this.isVerified = false;
@@ -370,6 +373,15 @@ public class SpecimenDetailsViewPane extends JPanel {
 					JOptionPane.WARNING_MESSAGE);
 			return false;
 		}
+		if (!commitTableEdits()) {
+			this.setWarning("Not saved: correct the highlighted table cell first.");
+			return false;
+		}
+		String invalidInput = findUnparsableNumber();
+		if (invalidInput != null) {
+			this.setWarning("Not saved: " + invalidInput);
+			return false;
+		}
 		try {
 			thisPane.getParent().setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
 		} catch (Exception ex) {
@@ -377,15 +389,6 @@ public class SpecimenDetailsViewPane extends JPanel {
 		}
 		try {
 			this.setStatus("Saving");
-			if (jTableCollectors != null && jTableCollectors.isEditing()) {
-				jTableCollectors.getCellEditor().stopCellEditing();
-			}
-			if (jTableSpecimenParts != null && jTableSpecimenParts.isEditing()) {
-				jTableSpecimenParts.getCellEditor().stopCellEditing();
-			}
-			if (jTableNumbers != null && jTableNumbers.isEditing()) {
-				jTableNumbers.getCellEditor().stopCellEditing();
-			}
 
 			// Synchronize coordinates and geo fields from UI into specimen's LatLong
 			String latText = getTextFieldDecimalLat().getText().trim();
@@ -395,7 +398,7 @@ public class SpecimenDetailsViewPane extends JPanel {
 				geos = new HashSet<>();
 				specimen.setLatLong(geos);
 			}
-			LatLong targetGeo = geos.isEmpty() ? null : geos.iterator().next();
+			LatLong targetGeo = findActiveLatLong();
 			if (targetGeo == null && (!latText.isEmpty() || !longText.isEmpty())) {
 				targetGeo = new LatLong();
 				targetGeo.setSpecimen(specimen);
@@ -491,6 +494,82 @@ public class SpecimenDetailsViewPane extends JPanel {
 	}
 
 	/**
+	 * Commits any table cell which is still being edited.
+	 *
+	 * @return false if a cell editor rejected its value
+	 */
+	private boolean commitTableEdits() {
+		boolean committed = true;
+		for (JTable table : new JTable[]{jTableCollectors, jTableSpecimenParts, jTableNumbers}) {
+			if (table != null && table.isEditing()) {
+				committed &= table.getCellEditor().stopCellEditing();
+			}
+		}
+		return committed;
+	}
+
+	/**
+	 * @return a message naming the first numeric field which can't be parsed and
+	 *         would therefore be lost on save, or null if all can be parsed.
+	 */
+	private String findUnparsableNumber() {
+		if (!isDecimal(getTextFieldDecimalLat().getText())) {
+			return "Latitude must be a decimal number such as 47.3769.";
+		}
+		if (!isDecimal(getTextFieldDecimalLong().getText())) {
+			return "Longitude must be a decimal number such as 8.5417.";
+		}
+		String errorRadius = getTxtErrorRadius().getText().trim();
+		if (!errorRadius.isEmpty() && !errorRadius.matches("[+-]?\\d{1,9}")) {
+			return "Error radius must be a whole number.";
+		}
+		for (JTextField field : new JTextField[]{jTextFieldMinElevation, jTextFieldMaxElevation}) {
+			String elevation = field == null ? "" : field.getText().trim();
+			if (!elevation.isEmpty() && !elevation.matches("[+-]?\\d{1,18}")) {
+				return "Elevation must be a whole number.";
+			}
+		}
+		return null;
+	}
+
+	private static boolean isDecimal(String text) {
+		if (text.trim().isEmpty()) {
+			return true;
+		}
+		try {
+			BigDecimal.valueOf(Double.parseDouble(text.trim()));
+			return true;
+		} catch (NumberFormatException e) {
+			return false;
+		}
+	}
+
+	/**
+	 * Ask before unsaved changes are thrown away.
+	 *
+	 * @return true if the pane may be closed
+	 */
+	public boolean confirmDiscardChanges() {
+		boolean committed = commitTableEdits();
+		if ((committed && isClean()) || GraphicsEnvironment.isHeadless()
+				|| !specimen.isEditable(Singleton.getSingletonInstance().getUser())) {
+			return true;
+		}
+		return JOptionPane.showConfirmDialog(this, "This record has unsaved changes. Discard them?", "Unsaved Changes",
+				JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION;
+	}
+
+	private boolean readyToLeaveRecord() {
+		boolean committed = commitTableEdits();
+		// a locked record can't be saved, so it must not hold the user back
+		if ((committed && isClean()) || !specimen.isEditable(Singleton.getSingletonInstance().getUser())) {
+			return true;
+		}
+		this.setWarning("Unsaved changes: save before moving to another specimen.");
+		return false;
+	}
+
+	/**
 	 * Set the fields values to the ones of the previous specimen.
 	 */
 	private void pastePreviousRecord() {
@@ -504,8 +583,17 @@ public class SpecimenDetailsViewPane extends JPanel {
 			return;
 		}
 
+		if (previousSpecimen == specimen || (previousSpecimen.getSpecimenId() != null
+				&& previousSpecimen.getSpecimenId().equals(specimen.getSpecimenId()))) {
+			// pasting clears the target's child records first, which would empty both
+			this.setWarning("Cannot paste a record onto itself.");
+			return;
+		}
+
 		// Synchronize all declarative form fields from previousSpecimen into UI
 		bindingContext.readFrom(previousSpecimen);
+		// identity and audit fields still belong to the record being edited
+		bindingContext.readReadOnlyFrom(specimen);
 
 		// Clone and copy numbers
 		specimen.getNumbers().clear();
@@ -593,6 +681,8 @@ public class SpecimenDetailsViewPane extends JPanel {
 			this.setStatus("Warning: Record not fully loaded. Save disabled.");
 		}
 
+		boolean wasLoading = loading;
+		loading = true;
 		try {
 			// Synchronize all declarative form fields from Specimen model to UI components
 			bindingContext.readFrom(specimen);
@@ -601,7 +691,8 @@ public class SpecimenDetailsViewPane extends JPanel {
 			String locationInCollectionPropertiesVal = Singleton.getSingletonInstance().getProperties().getProperties()
 					.getProperty(ImageCaptureProperties.KEY_DISPLAY_COLLECTION);
 			if (jComboBoxLocationInCollection != null && locationInCollectionPropertiesVal != null
-					&& !locationInCollectionPropertiesVal.isEmpty()) {
+					&& !locationInCollectionPropertiesVal.isEmpty()
+					&& (specimen.getLocationInCollection() == null || specimen.getLocationInCollection().isEmpty())) {
 				jComboBoxLocationInCollection.setSelectedItem(locationInCollectionPropertiesVal);
 			}
 
@@ -636,6 +727,7 @@ public class SpecimenDetailsViewPane extends JPanel {
 			log.error("Error setting values in SpecimenDetailsViewPane", e);
 			this.setWarning("Error loading record values: " + e.getMessage());
 		} finally {
+			loading = wasLoading;
 			updateSaveButtonState();
 		}
 	}
@@ -1068,19 +1160,7 @@ public class SpecimenDetailsViewPane extends JPanel {
 	 * Reset the field values of the geoRef fields (lat, long etc.)
 	 */
 	private void reloadGeoRefFieldValues() {
-		Set<LatLong> geoReferences = specimen.getLatLong();
-		LatLong activeGeo = null;
-		if (geoReferences != null && !geoReferences.isEmpty()) {
-			for (LatLong g : geoReferences) {
-				if (!g.isEmpty()) {
-					activeGeo = g;
-					break;
-				}
-			}
-			if (activeGeo == null) {
-				activeGeo = geoReferences.iterator().next();
-			}
-		}
+		LatLong activeGeo = findActiveLatLong();
 
 		if (activeGeo != null && !activeGeo.isEmpty()) {
 			getTextFieldDecimalLat().setText(activeGeo.getDecLatString());
@@ -1090,12 +1170,10 @@ public class SpecimenDetailsViewPane extends JPanel {
 			getTxtErrorRadius().setText(activeGeo.getMaxErrorDistanceString());
 			getErrorUnitComboBox().setSelectedItem(activeGeo.getMaxErrorUnits());
 		} else {
-			if (getTextFieldDecimalLat().getText().trim().isEmpty()) {
-				getTextFieldDecimalLat().setText("");
-			}
-			if (getTextFieldDecimalLong().getText().trim().isEmpty()) {
-				getTextFieldDecimalLong().setText("");
-			}
+			// don't keep values of a previous state of the record, save would write them
+			// back
+			getTextFieldDecimalLat().setText("");
+			getTextFieldDecimalLong().setText("");
 			if (activeGeo == null) {
 				getMethodComboBox().setSelectedItem("");
 				getDatumComboBox().setSelectedItem("");
@@ -1104,6 +1182,16 @@ public class SpecimenDetailsViewPane extends JPanel {
 			}
 		}
 		this.updateJButtonGeoreference();
+	}
+
+	/** The georeference shown in and written from the form. */
+	private LatLong findActiveLatLong() {
+		Set<LatLong> geoReferences = specimen.getLatLong();
+		if (geoReferences == null || geoReferences.isEmpty()) {
+			return null;
+		}
+		return geoReferences.stream().filter(g -> !g.isEmpty()).findFirst()
+				.orElseGet(() -> geoReferences.iterator().next());
 	}
 
 	private JLabel getDBIdLabel() {
@@ -1226,8 +1314,14 @@ public class SpecimenDetailsViewPane extends JPanel {
 					this.specimenController.setSpecimen(freshSpecimen);
 				}
 				SpecimenCache.put(freshSpecimen);
+				boolean hadEdits = !isClean();
 				setValues();
-				this.setStatus("Reloaded latest version from database.");
+				if (hadEdits) {
+					this.setWarning(
+							"Record changed in the database and was reloaded: your unsaved input was replaced.");
+				} else {
+					this.setStatus("Reloaded latest version from database.");
+				}
 			} else {
 				this.setStatus("Loaded");
 				updateSaveButtonState();
@@ -1273,13 +1367,14 @@ public class SpecimenDetailsViewPane extends JPanel {
 				public void focusLost(FocusEvent e) {
 					GeoreferenceDialog dialog = getGeoreferenceDialog();
 					if (dialog != null) {
-						if (!textFieldDecimalLat.getText().trim().isEmpty()) {
+						String text = textFieldDecimalLat.getText().trim();
+						if (isDecimal(text)) {
 							dialog.getGeoReference()
-									.setDecLat(BigDecimal.valueOf(Double.parseDouble(textFieldDecimalLat.getText())));
+									.setDecLat(text.isEmpty() ? null : BigDecimal.valueOf(Double.parseDouble(text)));
+							dialog.loadData();
 						} else {
-							dialog.getGeoReference().setDecLat(null);
+							setWarning("Latitude must be a decimal number.");
 						}
-						dialog.loadData();
 					}
 				}
 			});
@@ -1307,13 +1402,14 @@ public class SpecimenDetailsViewPane extends JPanel {
 				public void focusLost(FocusEvent e) {
 					GeoreferenceDialog dialog = getGeoreferenceDialog();
 					if (dialog != null) {
-						if (!textFieldDecimalLong.getText().trim().isEmpty()) {
+						String text = textFieldDecimalLong.getText().trim();
+						if (isDecimal(text)) {
 							dialog.getGeoReference()
-									.setDecLong(BigDecimal.valueOf(Double.parseDouble(textFieldDecimalLong.getText())));
+									.setDecLong(text.isEmpty() ? null : BigDecimal.valueOf(Double.parseDouble(text)));
+							dialog.loadData();
 						} else {
-							dialog.getGeoReference().setDecLong(null);
+							setWarning("Longitude must be a decimal number.");
 						}
-						dialog.loadData();
 					}
 				}
 			});
@@ -1681,22 +1777,6 @@ public class SpecimenDetailsViewPane extends JPanel {
 					GeoreferenceDialog georefDialog = self.getGeoreferenceDialog();
 					if (georefDialog != null) {
 						georefDialog.setVisible(true);
-						georefDialog.addCloseListener(new CloseListener() {
-							@Override
-							public void onClose(CloseType type, Component source) {
-								if (type == CloseType.OK) {
-									autocompleteGeoDataFromGeoreference();
-								}
-							}
-						});
-						georefDialog.addComponentListener(new ComponentAdapter() {
-							@Override
-							public void componentHidden(ComponentEvent e1) {
-								updateJButtonGeoreference();
-								super.componentHidden(e1);
-								reloadGeoRefFieldValues();
-							}
-						});
 					}
 				});
 			} catch (Exception e) {
@@ -1722,13 +1802,25 @@ public class SpecimenDetailsViewPane extends JPanel {
 				georeferences.add(defaultGeo);
 				this.georeferenceDialog = new GeoreferenceDialog(defaultGeo, thisPane);
 			} else {
-				LatLong georeference = georeferences.iterator().next();
+				LatLong georeference = findActiveLatLong();
 				if (georeference.isEmpty()) {
 					georeference.setDatum((String) this.getDatumComboBox().getSelectedItem());
 				}
 				georeference.setSpecimen(specimen);
 				this.georeferenceDialog = new GeoreferenceDialog(georeference, thisPane);
 			}
+			// attach once per dialog, adding them on every button click piles them up
+			this.georeferenceDialog.addCloseListener((type, source) -> {
+				if (type == CloseType.OK) {
+					autocompleteGeoDataFromGeoreference();
+				}
+			});
+			this.georeferenceDialog.addComponentListener(new ComponentAdapter() {
+				@Override
+				public void componentHidden(ComponentEvent e) {
+					reloadGeoRefFieldValues();
+				}
+			});
 		}
 		return this.georeferenceDialog;
 	}
@@ -1819,6 +1911,11 @@ public class SpecimenDetailsViewPane extends JPanel {
 			jButtonAddPreparationType.setMnemonic(KeyEvent.VK_A);
 			jButtonAddPreparationType.addActionListener(e -> {
 				log.debug("Adding new SpecimenPart");
+				// the part is persisted right away, so don't for a locked record
+				if (!specimen.isEditable(Singleton.getSingletonInstance().getUser())) {
+					this.setWarning("This Specimen cannot be edited.");
+					return;
+				}
 				SpecimenPart newPart = new SpecimenPart();
 				newPart.setPreserveMethod(Singleton.getSingletonInstance().getProperties().getProperties()
 						.getProperty(ImageCaptureProperties.KEY_DEFAULT_PREPARATION));
@@ -1828,9 +1925,11 @@ public class SpecimenDetailsViewPane extends JPanel {
 					spls.persist(newPart);
 					specimen.getSpecimenParts().add(newPart);
 					((AbstractTableModel) jTableSpecimenParts.getModel()).fireTableDataChanged();
+					setStateToDirty();
 					log.debug("Added new SpecimenPart");
 				} catch (SaveFailedException e1) {
 					log.error("Failed to save new SpecimenPart", e1);
+					this.setWarning("Could not add the preparation: " + e1.getMessage());
 				}
 			});
 		}
@@ -1908,6 +2007,9 @@ public class SpecimenDetailsViewPane extends JPanel {
 	}
 
 	private void gotoNextSpecimen() {
+		if (!readyToLeaveRecord()) {
+			return;
+		}
 		try {
 			thisPane.setStatus("Switching to next specimen...");
 			if (thisPane.specimenController.openNextSpecimenInTable()) {
@@ -1945,6 +2047,9 @@ public class SpecimenDetailsViewPane extends JPanel {
 	}
 
 	private void gotoPreviousSpecimen() {
+		if (!readyToLeaveRecord()) {
+			return;
+		}
 		try {
 			thisPane.setStatus("Switching to previous specimen...");
 			if (thisPane.specimenController.openPreviousSpecimenInTable()) {
@@ -1972,6 +2077,11 @@ public class SpecimenDetailsViewPane extends JPanel {
 
 	private void setStateToDirty() {
 		state = STATE_DIRTY;
+		// Edits are made directly on the cached instance: don't hand unsaved values to
+		// whoever opens this specimen next.
+		if (!loading && specimen != null && specimen.getSpecimenId() != null) {
+			SpecimenCache.invalidate(specimen.getSpecimenId());
+		}
 		if (jButtonNext != null) {
 			this.jButtonNext.setEnabled(false);
 		}
@@ -1991,6 +2101,7 @@ public class SpecimenDetailsViewPane extends JPanel {
 			jButtonDeterminations.setMnemonic(KeyEvent.VK_D);
 			jButtonDeterminations.addActionListener(e -> {
 				DeterminationFrame dets = new DeterminationFrame(specimen);
+				dets.setOnChange(this::setStateToDirty);
 				dets.addComponentListener(new ComponentAdapter() {
 					@Override
 					public void componentHidden(ComponentEvent e1) {

@@ -26,6 +26,7 @@ import jakarta.persistence.Tuple;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.From;
 import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import jakarta.persistence.criteria.Order;
@@ -1163,19 +1164,10 @@ public class SpecimenLifeCycle extends GenericLifeCycle<Specimen> {
 				CriteriaQuery<Tuple> cr = cb.createTupleQuery();
 				Root<Specimen> root = cr.from(Specimen.class);
 				List<Predicate> predicates = new ArrayList<>();
+				Map<String, From<?, ?>> joins = new java.util.HashMap<>();
 				if (propertyValueMap != null) {
 					for (Map.Entry<String, Object> entry : propertyValueMap.entrySet()) {
-						Expression<String> propertyToMatch = null;
-						String[] splitKey = entry.getKey().split("\\.");
-						if (splitKey.length > 1) {
-							Join<Object, Object> currentRoot = root.join(splitKey[0]);
-							for (int i = 1; i < splitKey.length - 1; i++) {
-								currentRoot = currentRoot.join(splitKey[i]);
-							}
-							propertyToMatch = currentRoot.get(splitKey[splitKey.length - 1]);
-						} else {
-							propertyToMatch = root.get(entry.getKey());
-						}
+						Expression<String> propertyToMatch = resolvePath(root, entry.getKey(), joins);
 
 						Predicate p = null;
 						if (entry.getValue() instanceof Specification) {

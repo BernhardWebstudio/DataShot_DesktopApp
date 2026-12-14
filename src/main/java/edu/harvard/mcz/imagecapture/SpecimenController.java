@@ -32,6 +32,7 @@ import edu.harvard.mcz.imagecapture.ui.frame.SpecimenDetailsViewPane;
 import edu.harvard.mcz.imagecapture.ui.tablemodel.SpecimenListTableModel;
 import java.awt.*;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import javax.swing.*;
@@ -173,10 +174,15 @@ public class SpecimenController {
 	public boolean openNextSpecimenInTable() {
 		// TODO: move cursor juggling to UI classes
 		this.resultFrame.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-		boolean result = this.switchToNextSpecimenInTable();
-		this.displayInEditor();
-		this.resultFrame.setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
-		return result;
+		try {
+			boolean result = this.switchToNextSpecimenInTable();
+			if (result) {
+				this.displayInEditor();
+			}
+			return result;
+		} finally {
+			this.resultFrame.setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+		}
 	}
 
 	/**
@@ -191,7 +197,7 @@ public class SpecimenController {
 		boolean result = false;
 		if (inTable && model != null && currentRow > -1) {
 			try {
-				Specimen temp = (Specimen) model.getValueAt(table.convertRowIndexToModel(currentRow + 1), 0);
+				Specimen temp = (Specimen) model.getValueAt(toModelRow(currentRow + 1), 0);
 				if (temp != null) {
 					if (temp.getSpecimenId() != null) {
 						Specimen full = SpecimenCache.get(temp.getSpecimenId());
@@ -233,10 +239,15 @@ public class SpecimenController {
 	public boolean openPreviousSpecimenInTable() {
 		// TODO: move cursor juggling to UI classes
 		this.resultFrame.setCursor(Cursor.getPredefinedCursor(Cursor.WAIT_CURSOR));
-		boolean result = this.switchToPreviousSpecimenInTable();
-		this.displayInEditor();
-		this.resultFrame.setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
-		return result;
+		try {
+			boolean result = this.switchToPreviousSpecimenInTable();
+			if (result) {
+				this.displayInEditor();
+			}
+			return result;
+		} finally {
+			this.resultFrame.setCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+		}
 	}
 
 	/**
@@ -251,7 +262,7 @@ public class SpecimenController {
 		boolean result = false;
 		if (inTable && model != null && currentRow > -1 && currentRow > 0) {
 			try {
-				Specimen temp = (Specimen) model.getValueAt(table.convertRowIndexToModel(currentRow - 1), 0);
+				Specimen temp = (Specimen) model.getValueAt(toModelRow(currentRow - 1), 0);
 				if (temp != null) {
 					if (temp.getSpecimenId() != null) {
 						Specimen full = SpecimenCache.get(temp.getSpecimenId());
@@ -281,6 +292,14 @@ public class SpecimenController {
 			}
 		}
 		return result;
+	}
+
+	/*
+	 * The browser swaps the table's model on paging and filtering. The row mapping
+	 * of the table then no longer applies to the model we were opened from.
+	 */
+	private int toModelRow(int viewRow) {
+		return table.getModel() == model ? table.convertRowIndexToModel(viewRow) : viewRow;
 	}
 
 	/**
@@ -407,7 +426,9 @@ public class SpecimenController {
 	}
 
 	public void updateModel() {
-		if (inTable) {
+		if (inTable && model instanceof SpecimenListTableModel listModel) {
+			listModel.updateSpecimen(currentRow, specimen);
+		} else if (inTable) {
 			model.setValueAt(specimen, currentRow, currentColumn);
 		}
 	}
@@ -473,7 +494,9 @@ public class SpecimenController {
 				resultFrame.loadImagesFromFiles(specimen.getICImages());
 			}
 		} else {
-			Set<ICImage> images = specimen.getICImages();
+			// copy: adding to the entity's own collection would attach the drawer images
+			// to this specimen
+			Set<ICImage> images = new HashSet<>(specimen.getICImages());
 			images.addAll(drawerImages);
 			resultFrame.loadImagesFromFiles(images);
 		}

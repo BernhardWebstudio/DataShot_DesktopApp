@@ -3,6 +3,8 @@ package edu.harvard.mcz.imagecapture.lifecycle;
 import edu.harvard.mcz.imagecapture.data.HibernateUtil;
 import edu.harvard.mcz.imagecapture.query.Specification;
 import jakarta.persistence.criteria.*;
+import jakarta.persistence.criteria.From;
+import jakarta.persistence.criteria.Path;
 import java.util.*;
 import org.hibernate.HibernateException;
 import org.hibernate.Session;
@@ -35,6 +37,23 @@ public abstract class GenericLifeCycle<T> {
 
 	public void goAnon() {
 		this.anon = true;
+	}
+
+	/**
+	 * Resolve a property path such as "numbers.number", joining each association
+	 * only once so that all criteria on it apply to the same joined row.
+	 */
+	protected static <X> Path<X> resolvePath(Root<?> root, String propertyPath, Map<String, From<?, ?>> joins) {
+		String[] parts = propertyPath.split("\\.");
+		From<?, ?> from = root;
+		StringBuilder joinPath = new StringBuilder();
+		for (int i = 0; i < parts.length - 1; i++) {
+			From<?, ?> parent = from;
+			String association = parts[i];
+			from = joins.computeIfAbsent(joinPath.append(association).append('.').toString(),
+					k -> parent.join(association));
+		}
+		return from.get(parts[parts.length - 1]);
 	}
 
 	public T findOneBy(String propertyPath, Object value) {
@@ -90,19 +109,10 @@ public abstract class GenericLifeCycle<T> {
 				CriteriaQuery<Long> cr = cb.createQuery(Long.class);
 				Root<T> root = cr.from(this.tCLass);
 				List<Predicate> propertyValueRelations = new ArrayList<>();
+				Map<String, From<?, ?>> joins = new HashMap<>();
 				if (propertyValueMap != null) {
 					for (Map.Entry<String, Object> entry : propertyValueMap.entrySet()) {
-						Expression<String> propertyToMatch = null;
-						String[] splitKey = entry.getKey().split("\\.");
-						if (splitKey.length > 1) {
-							Join<Object, Object> currentRoot = root.join(splitKey[0]);
-							for (int i = 1; i < splitKey.length - 1; i++) {
-								currentRoot = currentRoot.join(splitKey[i]);
-							}
-							propertyToMatch = currentRoot.get(splitKey[splitKey.length - 1]);
-						} else {
-							propertyToMatch = root.get(entry.getKey());
-						}
+						Expression<String> propertyToMatch = resolvePath(root, entry.getKey(), joins);
 
 						Predicate p = null;
 						if (entry.getValue() instanceof Specification) {
@@ -163,20 +173,10 @@ public abstract class GenericLifeCycle<T> {
 				CriteriaQuery<T> cr = cb.createQuery(this.tCLass);
 				Root<T> root = cr.from(this.tCLass);
 				List<Predicate> propertyValueRelations = new ArrayList<>();
+				Map<String, From<?, ?>> joins = new HashMap<>();
 				if (propertyValueMap != null) {
 					for (Map.Entry<String, Object> entry : propertyValueMap.entrySet()) {
-						Expression<String> propertyToMatch = null;
-						// handle paths/joins etc.
-						String[] splitKey = entry.getKey().split("\\.");
-						if (splitKey.length > 1) {
-							Join<Object, Object> currentRoot = root.join(splitKey[0]);
-							for (int i = 1; i < splitKey.length - 1; i++) {
-								currentRoot = currentRoot.join(splitKey[i]);
-							}
-							propertyToMatch = currentRoot.get(splitKey[splitKey.length - 1]);
-						} else {
-							propertyToMatch = root.get(entry.getKey());
-						}
+						Expression<String> propertyToMatch = resolvePath(root, entry.getKey(), joins);
 
 						Predicate p = null;
 						if (entry.getValue() instanceof Specification) {

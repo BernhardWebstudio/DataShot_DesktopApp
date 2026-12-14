@@ -8,6 +8,7 @@ import java.awt.event.ActionListener;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
+import java.util.Objects;
 import javax.swing.*;
 import javax.swing.border.MatteBorder;
 import javax.swing.table.TableCellRenderer;
@@ -106,26 +107,38 @@ public class JTableWithRowBorder extends JTable {
 			this.addMouseListener(new MouseAdapter() {
 				@Override
 				public void mousePressed(MouseEvent e) {
-					if (e.isPopupTrigger()) {
-						clickedRow = ((JTable) e.getComponent()).getSelectedRow();
-						jPopupDeletor.show(e.getComponent(), e.getX(), e.getY());
-					}
+					showPopup(e);
 				}
 
 				@Override
 				public void mouseReleased(MouseEvent e) {
+					showPopup(e);
+				}
+
+				private void showPopup(MouseEvent e) {
 					if (e.isPopupTrigger()) {
-						clickedRow = ((JTable) e.getComponent()).getSelectedRow();
+						// act on the row under the mouse, not on an earlier selection
+						if (isEditing()) {
+							getCellEditor().cancelCellEditing();
+						}
+						clickedRow = rowAtPoint(e.getPoint());
+						if (clickedRow >= 0) {
+							setRowSelectionInterval(clickedRow, clickedRow);
+						}
 						jPopupDeletor.show(e.getComponent(), e.getX(), e.getY());
 					}
 				}
 			});
+		}
+	}
 
-			this.addKeyListener(new java.awt.event.KeyAdapter() {
-				public void keyTyped(java.awt.event.KeyEvent e) {
-					tableWithRowBorder.emitEvent(new ActionEvent(e, e.getID(), e.toString()));
-				}
-			});
+	/** Committed cell edits are changes, however they were made. */
+	@Override
+	public void setValueAt(Object value, int row, int column) {
+		String before = Objects.toString(getValueAt(row, column), "");
+		super.setValueAt(value, row, column);
+		if (!before.equals(Objects.toString(getValueAt(row, column), ""))) {
+			emitEvent(new ActionEvent(this, ActionEvent.ACTION_PERFORMED, "cell edited"));
 		}
 	}
 

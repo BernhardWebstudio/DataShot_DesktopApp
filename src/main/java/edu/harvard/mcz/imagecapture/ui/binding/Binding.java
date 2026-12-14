@@ -28,6 +28,13 @@ public interface Binding<T> {
 	void writeTo(T target);
 
 	/**
+	 * @return true if the binding never writes to the model
+	 */
+	default boolean isReadOnly() {
+		return false;
+	}
+
+	/**
 	 * Gets the underlying UI component.
 	 *
 	 * @return the UI component

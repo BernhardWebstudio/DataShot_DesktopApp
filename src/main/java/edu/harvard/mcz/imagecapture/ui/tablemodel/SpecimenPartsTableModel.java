@@ -195,7 +195,7 @@ public class SpecimenPartsTableModel extends AbstractDeleteableTableModel {
 		// SpecimenPartLifeCycle spals = new SpecimenPartLifeCycle();
 		try {
 			// spals.remove(toRemove);
-			specimenParts.remove(toRemove);
+			specimenParts.removeIf(p -> p == toRemove);
 			fireTableDataChanged();
 		} catch (Exception e) {
 			log.error("Failed to remove specimen part", e);

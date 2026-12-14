@@ -7,9 +7,9 @@ import edu.harvard.mcz.imagecapture.interfaces.RunnableJob;
 import edu.harvard.mcz.imagecapture.interfaces.RunnerListener;
 import java.awt.*;
 import java.awt.image.BufferedImage;
-import java.io.*;
+import java.io.File;
+import java.io.IOException;
 import java.util.*;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 import org.slf4j.Logger;
@@ -23,7 +23,8 @@ class ThumbnailBuilderJob implements Runnable, RunnableJob {
 	String thumbHeight;
 	String thumbWidth;
 	private Date thumbStartTime = null;
-	private int thumbRunStatus = RunStatus.STATUS_NEW;
+	// set by cancel() from another thread
+	private volatile int thumbRunStatus = RunStatus.STATUS_NEW;
 	private int thumbPercentComplete = 0;
 	private ArrayList<RunnerListener> thumbListeners = null;
 
@@ -59,137 +60,81 @@ class ThumbnailBuilderJob implements Runnable, RunnableJob {
 
 	@Override
 	public void run() {
+		if (thumbRunStatus == RunStatus.STATUS_CANCEL_REQUESTED) {
+			return;
+		}
 		thumbStartTime = new Date();
 		thumbRunStatus = RunStatus.STATUS_RUNNING;
 		setThumbPercentComplete(0);
 		Singleton.getSingletonInstance().getJobList().addJob(this);
-		// mkdir thumbs ; mogrify -path thumbs -resize 80x120 *.JPG
-		if (startPoint.isDirectory() && (!startPoint.getName().equals("thumbs"))) {
-			File thumbsDir = new File(startPoint.getPath() + File.separator + "thumbs");
-			// log.debug("Debug {}", thumbsDir.getPath());
-			if (!thumbsDir.exists()) {
-				thumbsDir.mkdir();
-				Singleton.getSingletonInstance().getMainFrame().setStatusMessage("Creating " + thumbsDir.getPath());
+		try {
+			if (startPoint.isDirectory() && !startPoint.getName().equals("thumbs")) {
+				buildThumbnails();
 			}
-			// Runtime executes mogrify directly, not through a shell, thus expand
-			// list of files to pass rather than passing *.JPG
-			File[] potentialFilesToThumb = startPoint.listFiles();
-			StringBuffer filesToThumb = new StringBuffer();
-			int filesToThumbCount = 0;
-			for (int i = 0; i < potentialFilesToThumb.length; i++) {
-				if (potentialFilesToThumb[i].getName().endsWith(".JPG")) {
-					filesToThumb.append(potentialFilesToThumb[i].getName()).append(" ");
-					filesToThumbCount++;
-				}
-			}
-			if (filesToThumbCount > 0) {
-				boolean makeWithJava = false;
-
-				String mogrify = Singleton.getSingletonInstance().getProperties().getProperties()
-						.getProperty(ImageCaptureProperties.KEY_MOGRIFY_EXECUTABLE);
-				if (mogrify == null || mogrify.trim().length() > 0) {
-					makeWithJava = true;
-					log.debug("Mogrify not find. Will generate thumbnails with Java.");
-				} else {
-					List<String> runCommand = new ArrayList<>(
-							Arrays.asList(mogrify, "-path", "thumbs", "-resize", thumbWidth + "x" + thumbHeight));
-					runCommand.add(filesToThumb.toString());
-
-					Runtime r = Runtime.getRuntime();
-					// log.debug("Debug {}", runCommand);
-					try {
-						String[] env = {""};
-						Process proc = r.exec((String[]) runCommand.toArray(), env, startPoint);
-						InputStream stderr = proc.getErrorStream();
-						InputStreamReader isrstderr = new InputStreamReader(stderr);
-						BufferedReader br = new BufferedReader(isrstderr);
-						String line = null;
-						while ((line = br.readLine()) != null) {
-							log.debug("stderr:" + line);
-						}
-						int exitVal = proc.waitFor();
-						log.debug("Mogrify Process exitValue: " + exitVal);
-						if (exitVal == 0) {
-							this.thumbnailCounter.incrementAndGet();
-							String message = "Finished creating thumbnails in: " + startPoint.getPath();
-							Singleton.getSingletonInstance().getMainFrame().setStatusMessage(message);
-							log.debug(message);
-						} else {
-							log.error("Error returned running " + runCommand);
-							makeWithJava = true;
-						}
-					} catch (IOException e) {
-						log.error("Error running: " + runCommand);
-						e.printStackTrace();
-						Singleton.getSingletonInstance().getMainFrame()
-								.setStatusMessage("Error creating thumbnails " + e.getMessage());
-						makeWithJava = true;
-					} catch (InterruptedException e) {
-						log.error("Mogrify process interupted");
-						e.printStackTrace();
-					}
-				}
-
-				if (makeWithJava) {
-					for (int i = 0; i < potentialFilesToThumb.length; i++) {
-						try {
-							log.debug("Attempting thumbnail generation with java in " + startPoint.getPath() + " to "
-									+ thumbsDir.getPath());
-							ArrayList<String> makeFrom = new ArrayList<String>();
-							List<File> files = Arrays.asList(Objects.requireNonNull(startPoint.listFiles()));
-							Iterator<File> it = files.iterator();
-							int creationCounter = 0;
-							int totalFiles = files.size();
-							while (it.hasNext() && thumbRunStatus != RunStatus.STATUS_CANCEL_REQUESTED) {
-								File file = it.next();
-								if (!file.isDirectory() && file.exists() && file.canRead()) {
-									// file must exist and be readable to make thumbnail
-									if (file.getName().matches(Singleton.getSingletonInstance().getProperties()
-											.getProperties().getProperty(ImageCaptureProperties.KEY_IMAGEREGEX))) {
-										// only try to make thumbnails of files that match the image
-										// file pattern.
-										makeFrom.add(file.getPath());
-										// log.debug("Debug {}", file.getPath());
-										File target = new File(
-												thumbsDir.getPath() + File.separatorChar + file.getName());
-										// log.debug("Debug {}", target.getPath());
-										if (!target.exists()) {
-											BufferedImage img = new BufferedImage(Integer.parseInt(thumbWidth),
-													Integer.parseInt(thumbHeight), BufferedImage.TYPE_INT_RGB);
-											img.createGraphics().drawImage(
-													ImageIO.read(file).getScaledInstance(80, 120, Image.SCALE_SMOOTH),
-													0, 0, null);
-											ImageIO.write(img, "jpg", target);
-											creationCounter++;
-										}
-										log.debug(
-												"Created thumbnail from " + file.getPath() + " to " + target.getPath());
-									}
-									setThumbPercentComplete((int) (((float) creationCounter / totalFiles) * 100));
-								}
-							}
-							if (creationCounter > 0) {
-								String message = "Finished creating thumbnails (" + creationCounter + ") in: "
-										+ startPoint.getPath();
-								Singleton.getSingletonInstance().getMainFrame().setStatusMessage(message);
-								log.debug(message);
-							}
-						} catch (IOException e) {
-							log.error("Thumbnail generation with thumbnailator library failed");
-							log.error(e.getMessage());
-						}
-					}
-				}
-
-			} else {
-				String message = "No *.JPG files found in " + startPoint.getPath();
-				Singleton.getSingletonInstance().getMainFrame().setStatusMessage(message);
-				log.debug("Message: " + message);
-			}
+		} finally {
+			Singleton.getSingletonInstance().getMainFrame().setStatusMessage("Thumbnail Generation Complete.");
+			Singleton.getSingletonInstance().getJobList().removeJob(this);
 		}
-		String message = "Thumbnail Generation Complete.";
-		Singleton.getSingletonInstance().getMainFrame().setStatusMessage(message);
-		Singleton.getSingletonInstance().getJobList().removeJob(this);
+	}
+
+	private void buildThumbnails() {
+		String imageRegex = Singleton.getSingletonInstance().getProperties().getProperties()
+				.getProperty(ImageCaptureProperties.KEY_IMAGEREGEX);
+		File[] files = startPoint
+				.listFiles(file -> file.isFile() && file.canRead() && file.getName().matches(imageRegex));
+		if (files == null || files.length == 0) {
+			log.debug("No image files found in {}", startPoint.getPath());
+			return;
+		}
+		File thumbsDir = new File(startPoint, "thumbs");
+		if (!thumbsDir.isDirectory() && !thumbsDir.mkdir()) {
+			log.error("Unable to create {}", thumbsDir.getPath());
+			return;
+		}
+		int width;
+		int height;
+		try {
+			width = Integer.parseInt(thumbWidth.trim());
+			height = Integer.parseInt(thumbHeight.trim());
+		} catch (NumberFormatException e) {
+			log.error("Invalid thumbnail size {}x{}", thumbWidth, thumbHeight);
+			return;
+		}
+		int done = 0;
+		int created = 0;
+		for (File file : files) {
+			if (thumbRunStatus == RunStatus.STATUS_CANCEL_REQUESTED) {
+				break;
+			}
+			File target = new File(thumbsDir, file.getName());
+			if (!target.exists()) {
+				// one unreadable image must not stop the remaining thumbnails
+				try {
+					BufferedImage source = ImageIO.read(file);
+					if (source == null) {
+						log.error("Not a readable image, no thumbnail for {}", file.getPath());
+					} else {
+						BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+						Graphics2D g = img.createGraphics();
+						try {
+							g.drawImage(source.getScaledInstance(width, height, Image.SCALE_SMOOTH), 0, 0, null);
+						} finally {
+							g.dispose();
+						}
+						ImageIO.write(img, "jpg", target);
+						created++;
+					}
+				} catch (IOException e) {
+					log.error("Thumbnail generation failed for {}: {}", file.getPath(), e.getMessage());
+				}
+			}
+			done++;
+			setThumbPercentComplete((int) (100L * done / files.length));
+		}
+		if (created > 0) {
+			thumbnailCounter.incrementAndGet();
+			log.debug("Created {} thumbnails in {}", created, startPoint.getPath());
+		}
 	}
 
 	/**

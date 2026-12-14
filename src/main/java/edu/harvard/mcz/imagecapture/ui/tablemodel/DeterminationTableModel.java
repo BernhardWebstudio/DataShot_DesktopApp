@@ -313,8 +313,10 @@ public class DeterminationTableModel extends AbstractTableModel {
 		Determination toRemove = ((Determination) determinations.toArray()[rowIndex]);
 		DeterminationLifeCycle spals = new DeterminationLifeCycle();
 		try {
-			spals.delete(toRemove);
-			determinations.remove(toRemove);
+			if (toRemove.getDeterminationId() != null) {
+				spals.delete(toRemove);
+			}
+			determinations.removeIf(d -> d == toRemove);
 			fireTableDataChanged();
 		} catch (SaveFailedException e) {
 			log.error(e.getMessage());

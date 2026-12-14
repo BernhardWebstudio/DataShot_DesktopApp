@@ -22,6 +22,8 @@ import edu.harvard.mcz.imagecapture.ImageCaptureProperties;
 import edu.harvard.mcz.imagecapture.Singleton;
 import edu.harvard.mcz.imagecapture.interfaces.ScanCounterInterface;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -216,49 +218,54 @@ public class Counter implements ScanCounterInterface {
 	}
 
 	public String getBarcodeSequenceDescription() {
-		if (barcodes.size() > 2) {
-			ArrayList<String> barcodesMissing = new ArrayList<String>();
-			ArrayList<String> barcodeSeqWhereMoreThanOneMisses = new ArrayList<String>();
-			Collections.sort(barcodes);
-			for (int i = 0; i < barcodes.size() - 1; i++) {
-				Integer curr = Integer.valueOf(barcodes.get(i).replaceAll("[^0-9]", ""));
-				Integer next = Integer.valueOf(barcodes.get(i + 1).replaceAll("[^0-9]", ""));
-				if (next - curr != 1 && next - curr != 0) {
-					log.warn("Barcode missing between " + barcodes.get(i) + " and " + barcodes.get(i + 1) + "");
-					if (next - curr == 2) {
-						barcodesMissing.add(barcodes.get(i).replace(String.valueOf(curr), String.valueOf(curr + 1)));
-					} else {
-						barcodeSeqWhereMoreThanOneMisses.add(barcodes.get(i));
-						barcodeSeqWhereMoreThanOneMisses.add(barcodes.get(i + 1));
-					}
-				}
-			}
-			if (barcodesMissing.size() == 0 && barcodeSeqWhereMoreThanOneMisses.size() == 0) {
-				return "No missing barcodes detected between " + barcodes.get(0) + " and "
-						+ barcodes.get(barcodes.size() - 1) + ".\n";
-			}
-			if (barcodesMissing.size() + barcodeSeqWhereMoreThanOneMisses.size() / 2 > 5) {
-				return "Too many missing barcodes in sequence, " + barcodesMissing.size() + " single and "
-						+ (barcodeSeqWhereMoreThanOneMisses.size() / 2) + " bigger distance.";
-			} else {
-				StringBuilder report = new StringBuilder("Missing barcode numbers: ");
-				if (barcodeSeqWhereMoreThanOneMisses.size() > 0) {
-					for (int i = 0; i < barcodeSeqWhereMoreThanOneMisses.size() / 2; ++i) {
-						report.append("between ").append(barcodeSeqWhereMoreThanOneMisses.get(2 * i)).append(" & ")
-								.append(barcodeSeqWhereMoreThanOneMisses.get(2 * i + 1));
-						if (i != barcodeSeqWhereMoreThanOneMisses.size() - 1) {
-							report.append(", ");
-						}
-					}
-				}
-				if (barcodesMissing.size() > 0) {
-					report.append(String.join(", ", barcodesMissing));
-				}
-				report.append(".\n");
-				return report.toString();
-			}
-		} else {
+		List<BarcodeNumber> numbers = barcodes.stream().map(BarcodeNumber::parse).filter(Objects::nonNull)
+				.sorted(Comparator.comparing(BarcodeNumber::prefix).thenComparingLong(BarcodeNumber::number))
+				.collect(Collectors.toList());
+		if (numbers.size() <= 2) {
 			return "Not enough barcodes succeeded to analyse sequence.\n";
+		}
+		List<String> singles = new ArrayList<>();
+		List<String> ranges = new ArrayList<>();
+		for (int i = 0; i < numbers.size() - 1; i++) {
+			BarcodeNumber curr = numbers.get(i);
+			BarcodeNumber next = numbers.get(i + 1);
+			if (!curr.prefix().equals(next.prefix())) {
+				continue;
+			}
+			long distance = next.number() - curr.number();
+			if (distance > 1) {
+				log.warn("Barcode missing between {} and {}", curr.text(), next.text());
+				if (distance == 2) {
+					singles.add(curr.prefix() + String.format("%0" + curr.digits() + "d", curr.number() + 1));
+				} else {
+					ranges.add("between " + curr.text() + " & " + next.text());
+				}
+			}
+		}
+		if (singles.isEmpty() && ranges.isEmpty()) {
+			return "No missing barcodes detected between " + numbers.get(0).text() + " and "
+					+ numbers.get(numbers.size() - 1).text() + ".\n";
+		}
+		if (singles.size() + ranges.size() > 5) {
+			return "Too many missing barcodes in sequence, " + singles.size() + " single and " + ranges.size()
+					+ " bigger distance.";
+		}
+		ranges.addAll(singles);
+		return "Missing barcode numbers: " + String.join(", ", ranges) + ".\n";
+	}
+
+	/** A barcode split into its prefix and trailing number. */
+	private record BarcodeNumber(String text, String prefix, long number, int digits) {
+		private static final Pattern PATTERN = Pattern.compile("^(.*?)([0-9]{1,18})$");
+
+		static BarcodeNumber parse(String barcode) {
+			if (barcode == null) {
+				return null;
+			}
+			Matcher m = PATTERN.matcher(barcode);
+			return m.matches()
+					? new BarcodeNumber(barcode, m.group(1), Long.parseLong(m.group(2)), m.group(2).length())
+					: null;
 		}
 	}
 

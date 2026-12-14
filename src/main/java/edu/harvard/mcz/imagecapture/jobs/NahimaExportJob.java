@@ -16,7 +16,9 @@ import edu.harvard.mcz.imagecapture.lifecycle.SpecimenLifeCycle;
 import edu.harvard.mcz.imagecapture.serializer.nahima.Specimen2JSONSerializer;
 import edu.harvard.mcz.imagecapture.utility.CastUtility;
 import edu.harvard.mcz.imagecapture.utility.FileUtility;
+import jakarta.persistence.OptimisticLockException;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -26,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -34,6 +37,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +67,11 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 	private final AtomicInteger failedCount = new AtomicInteger(0);
 	private volatile String overallStatus = "Initializing...";
 
+	// specimen which are not in the database, keyed by a negative placeholder id
+	private final Map<Long, Specimen> unsavedSpecimen = new ConcurrentHashMap<>();
+	// shared by all threads, so that no missing Nahima object is created twice
+	private final Map<String, Map<String, JSONObject>> createdNahimaObjects = new ConcurrentHashMap<>();
+
 	// ThreadLocal instances for thread safety
 	private ThreadLocal<NahimaManager> threadLocalNahimaManager;
 	private ThreadLocal<SpecimenLifeCycle> threadLocalSpecimenLifeCycle;
@@ -72,7 +81,16 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 	}
 
 	public void setSpecimenToExport(List<Specimen> specimenToExport) {
-		this.specimenToExport = specimenToExport.stream().map(Specimen::getSpecimenId).collect(Collectors.toList());
+		this.specimenToExport = new ArrayList<>();
+		long placeholderId = 0;
+		for (Specimen specimen : specimenToExport) {
+			Long id = specimen.getSpecimenId();
+			if (id == null) {
+				id = --placeholderId;
+				unsavedSpecimen.put(id, specimen);
+			}
+			this.specimenToExport.add(id);
+		}
 	}
 
 	public void goAnon() {
@@ -103,14 +121,31 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 			sls.goAnon();
 		}
 		if (specimenToExport == null) {
-			if (this.oneSpecimenBarcode != null && !this.oneSpecimenBarcode.isEmpty()) {
-				Map<String, Object> queryParams = new HashMap<>();
-				queryParams.put("barcode", this.oneSpecimenBarcode);
-				specimenToExport = sls.findBy(queryParams).stream().map(Specimen::getSpecimenId)
-						.collect(Collectors.toList());
+			if (this.oneSpecimenBarcode != null) {
+				// a blank barcode must never widen the export to all specimens
+				String barcode = this.oneSpecimenBarcode.trim();
+				List<Specimen> found = null;
+				if (!barcode.isEmpty()) {
+					Map<String, Object> queryParams = new HashMap<>();
+					queryParams.put("barcode", barcode);
+					found = sls.findBy(queryParams);
+				}
+				if (found == null || found.isEmpty()) {
+					finishWithoutExport(STATUS_DATASHOT_FAILED, "No specimen found with barcode '" + barcode + "'.");
+					lastError = new IllegalArgumentException(overallStatus);
+					return;
+				}
+				specimenToExport = found.stream().map(Specimen::getSpecimenId).collect(Collectors.toList());
 			} else {
 				specimenToExport = sls.findIdsToExport();
+				if (specimenToExport == null) {
+					throw new IllegalStateException("Could not load the specimens to export from the database.");
+				}
 			}
+		}
+		if (specimenToExport.isEmpty()) {
+			finishWithoutExport(STATUS_FINISHED, "There are no specimens to export.");
+			return;
 		}
 		Collections.shuffle(specimenToExport);
 		nrOfSpecimenToProcess = specimenToExport.size();
@@ -131,6 +166,7 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 						properties.getProperty(ImageCaptureProperties.KEY_NAHIMA_CLIENT_SECRET),
 						CastUtility.castToBoolean(
 								properties.getOrDefault(ImageCaptureProperties.KEY_NAHIMA_INTERACTIVE, true)));
+				manager.shareCreatedObjects(createdNahimaObjects);
 				return manager;
 			} catch (IOException | InterruptedException e) {
 				log.error("Failed to create thread-local NahimaManager", e);
@@ -231,17 +267,34 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 		}
 	}
 
-	private void processSpecimen(Long specimenId) throws Exception {
-		// Use thread-local instances for thread safety
-		NahimaManager threadLocalManager = this.threadLocalNahimaManager.get();
-		SpecimenLifeCycle sls = this.threadLocalSpecimenLifeCycle.get();
+	private void finishWithoutExport(int endStatus, String message) {
+		this.status = endStatus;
+		this.overallStatus = message;
+		notifyWorkStatusChanged(message);
+		notifyProgressChanged();
+	}
 
-		Specimen specimen = sls.findById(specimenId);
+	private void processSpecimen(Long specimenId) throws Exception {
 		int index = currentIndex.incrementAndGet();
+		Specimen specimen = null;
 
 		try {
+			// Use thread-local instances for thread safety. Inside the try, so that a
+			// failed login or load is counted as a failure.
+			NahimaManager threadLocalManager = this.threadLocalNahimaManager.get();
+			SpecimenLifeCycle sls = this.threadLocalSpecimenLifeCycle.get();
+
+			// changes saved after this moment still need to be exported
+			Date loadedAt = new Date();
+			specimen = unsavedSpecimen.containsKey(specimenId)
+					? unsavedSpecimen.get(specimenId)
+					: sls.findById(specimenId);
+			if (specimen == null) {
+				throw new IllegalStateException("Specimen with id " + specimenId + " could not be loaded.");
+			}
 			// check if it hasn't been exported by another instance already
-			if (specimen.getDateLastNahimaUpdated() != null
+			if (specimen.isExported() && specimen.getDateLastNahimaUpdated() != null
+					&& specimen.getDateLastUpdated() != null
 					&& specimen.getDateLastNahimaUpdated().after(specimen.getDateLastUpdated())
 					&& this.oneSpecimenBarcode == null) {
 				log.debug("Skipping export of specimen " + index + "/" + nrOfSpecimenToProcess + " with id "
@@ -290,7 +343,7 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 					throw new SkipSpecimenException();
 				}
 				log.debug("Found specimen to update in Nahima");
-				isUpdate = true;
+				isUpdate = existingExport != null;
 				specimenJson = serializer.serialize2JSON(specimen, existingExport);
 			} else {
 				specimenJson = serializer.serialize2JSON(specimen);
@@ -306,6 +359,10 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 
 			// upload images
 			ArrayList<JSONObject> uploadedImages = new ArrayList<>();
+			// somebody is waiting for a single export, a batch can sit out an outage
+			boolean single = nrOfSpecimenToProcess == 1;
+			int maxAttempts = single ? 3 : 10;
+			long retryDelayMs = single ? 5_000L : 5 * 60_000L;
 			boolean uploadSucceeded = false;
 			int attempts = 0;
 			while (!uploadSucceeded) {
@@ -313,19 +370,19 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 				try {
 					uploadedImages = threadLocalManager.uploadImagesForSpecimen(specimen, existingExport);
 					uploadSucceeded = true;
-				} catch (Exception e) {
+				} catch (IOException | RuntimeException e) {
 					lastError = e;
 					log.error("Failed to upload images", e);
+					if (attempts >= maxAttempts || !isWorthRetrying(e)) {
+						throw new RuntimeException("Failed to upload images: " + e.getMessage(), e);
+					}
 					// Don't update UI for individual thread retries - too noisy
 					try {
-						Thread.sleep((long) attempts * 5 * 60000); // wait 5 minute before retrying
+						Thread.sleep(attempts * retryDelayMs);
 					} catch (InterruptedException e1) {
 						log.error("Interrupted while waiting for retry", e1);
 						Thread.currentThread().interrupt();
 						throw new RuntimeException("Thread interrupted during retry wait", e1);
-					}
-					if (attempts > 10) {
-						throw new RuntimeException("Failed to upload images – 10 attempts failed.", e);
 					}
 				}
 			}
@@ -335,6 +392,7 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 							+ " with id " + specimen.getSpecimenId() + " and barcode " + specimen.getBarcode());
 
 			// add images
+			String barcode = specimen.getBarcode();
 			JSONArray mediaAssets = new JSONArray();
 			for (JSONObject imageJsonObj : uploadedImages) {
 				JSONObject mediaAsset;
@@ -352,7 +410,7 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 									put("_id", imageJsonObj.get("_id"));
 								}
 							})));
-							put("barcode", specimen.getBarcode());
+							put("barcode", barcode);
 							put("urspruenglicherdateiname", imageJsonObj.get("original_filename"));
 							// empty, potentially later relevant stuff
 							put("mediaassettyp", JSONObject.NULL);
@@ -434,22 +492,10 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 			JSONObject result = threadLocalManager.createObjectInNahima(specimenJson, "entomologie");
 
 			// then, finally, mark specimen as exported
-			specimen.setNahimaExported(true);
-			if (Objects.equals(specimen.getWorkFlowStatus(), WorkFlowStatus.STAGE_CLEAN)) {
-				specimen.setWorkFlowStatus(WorkFlowStatus.STAGE_DONE);
-			}
-			specimen.setNahimaId(result.getString("_global_object_id"));
-			specimen.setDateLastNahimaUpdated(new Date());
 			if (specimen.getSpecimenId() != null && specimen.getSpecimenId() > 0) {
-				try {
-					log.debug("Will update the specimen with id " + specimen.getSpecimenId()
-							+ " in the database after export.");
-					sls.attachDirty(specimen);
-				} catch (SaveFailedException e) {
-					lastError = e;
-					log.error("Failed to store Nahima export status", e);
-					throw e;
-				}
+				log.debug("Will update the specimen with id " + specimen.getSpecimenId()
+						+ " in the database after export.");
+				markAsExported(sls, specimen, result.getString("_global_object_id"), loadedAt);
 			} else {
 				log.debug("No specimen id, will not update the database");
 			}
@@ -483,6 +529,44 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 			updateOverallStatus();
 			notifyProgressChanged();
 			throw e;
+		}
+	}
+
+	private static boolean isWorthRetrying(Exception e) {
+		return !(e instanceof FileNotFoundException || e instanceof IllegalArgumentException
+				|| e instanceof JSONException || e instanceof NullPointerException);
+	}
+
+	/**
+	 * Store the result of the export. Works on a freshly loaded record, as the
+	 * specimen may have been edited while it was being uploaded: saving the stale
+	 * instance would fail, the Nahima id would be lost and the next export would
+	 * create a duplicate.
+	 */
+	protected void markAsExported(SpecimenLifeCycle sls, Specimen exported, String nahimaId, Date loadedAt)
+			throws SaveFailedException {
+		String failure = "Specimen " + exported.getBarcode() + " is in Nahima as " + nahimaId
+				+ ", but this could not be stored in DataShot";
+		for (int attempt = 1;; ++attempt) {
+			Specimen current = sls.findById(exported.getSpecimenId());
+			if (current == null) {
+				throw new SaveFailedException(failure);
+			}
+			current.setNahimaExported(true);
+			current.setNahimaId(nahimaId);
+			current.setDateLastNahimaUpdated(loadedAt);
+			if (Objects.equals(current.getVersion(), exported.getVersion())
+					&& Objects.equals(current.getWorkFlowStatus(), WorkFlowStatus.STAGE_CLEAN)) {
+				current.setWorkFlowStatus(WorkFlowStatus.STAGE_DONE);
+			}
+			try {
+				sls.attachDirty(current);
+				return;
+			} catch (OptimisticLockException e) {
+				if (attempt >= 3) {
+					throw new SaveFailedException(failure, e);
+				}
+			}
 		}
 	}
 
@@ -529,7 +613,7 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 		if (nrOfSpecimenToProcess < 1) {
 			return 0;
 		}
-		return 100 * currentIndex.get() / nrOfSpecimenToProcess;
+		return 100 * (processedCount.get() + skippedCount.get() + failedCount.get()) / nrOfSpecimenToProcess;
 	}
 
 	@Override
@@ -655,6 +739,16 @@ public class NahimaExportJob implements RunnableJob, Runnable {
 	 */
 	public Exception getLastException() {
 		return lastError;
+	}
+
+	/**
+	 * @return a user readable description of the outcome
+	 */
+	public String describeResult() {
+		if (failedCount.get() > 0 && lastError != null) {
+			return overallStatus + "\nLast error: " + lastError.getMessage();
+		}
+		return overallStatus;
 	}
 
 	/**

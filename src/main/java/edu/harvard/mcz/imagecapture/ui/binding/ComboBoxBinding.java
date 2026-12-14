@@ -1,10 +1,9 @@
 package edu.harvard.mcz.imagecapture.ui.binding;
 
 import java.awt.event.ItemEvent;
-import java.awt.event.KeyAdapter;
-import java.awt.event.KeyEvent;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.JComboBox;
 
 /**
@@ -36,15 +35,6 @@ public class ComboBoxBinding<T, V> implements Binding<T> {
 				context.markDirty();
 			}
 		});
-
-		this.comboBox.addKeyListener(new KeyAdapter() {
-			@Override
-			public void keyTyped(KeyEvent e) {
-				if (context != null && !context.isUpdating()) {
-					context.markDirty();
-				}
-			}
-		});
 	}
 
 	@Override
@@ -54,6 +44,12 @@ public class ComboBoxBinding<T, V> implements Binding<T> {
 			return;
 		}
 		V val = getter != null ? getter.apply(source) : null;
+		// a non-editable combo box ignores values which aren't in its list and would
+		// write whatever was selected before back to the record
+		if (val != null && !comboBox.isEditable() && comboBox.getModel() instanceof DefaultComboBoxModel<V> model
+				&& model.getIndexOf(val) < 0) {
+			model.addElement(val);
+		}
 		comboBox.setSelectedItem(val);
 	}
 

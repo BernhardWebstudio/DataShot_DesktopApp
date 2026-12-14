@@ -13,6 +13,7 @@ import edu.harvard.mcz.imagecapture.exceptions.SkipSpecimenException;
 import edu.harvard.mcz.imagecapture.serializer.ToJSONSerializerInterface;
 import edu.harvard.mcz.imagecapture.utility.NullHandlingUtility;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
@@ -76,8 +77,11 @@ public class Specimen2JSONSerializer implements ToJSONSerializerInterface {
 				if (resolved != null) {
 					otherNrMap.put("typ", nahimaManager.reduceAssociateForAssociation(resolved));
 				}
-			} catch (IOException | InterruptedException e) {
-				log.error("Failed to resolve nr type", e);
+			} catch (IOException e) {
+				throw new UncheckedIOException("Could not resolve the number type in Nahima", e);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException("Interrupted while resolving the number type", e);
 			}
 			otherIds.put(new JSONObject(otherNrMap));
 		}
@@ -93,8 +97,11 @@ public class Specimen2JSONSerializer implements ToJSONSerializerInterface {
 				if (resolved != null) {
 					dataShotId.put("typ", nahimaManager.reduceAssociateForAssociation(resolved));
 				}
-			} catch (IOException | InterruptedException e) {
-				log.error("Failed to resolve nr type", e);
+			} catch (IOException e) {
+				throw new UncheckedIOException("Could not resolve the number type in Nahima", e);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException("Interrupted while resolving the number type", e);
 			}
 			otherIds.put(dataShotId);
 		}
@@ -248,7 +255,9 @@ public class Specimen2JSONSerializer implements ToJSONSerializerInterface {
 		result.put("_reverse_nested:bestimmung:entomologie", reverseNestedDeterminations);
 
 		JSONArray reverseNestedCollections = new JSONArray();
-		LatLong georef = toSerialize.getLatLong().isEmpty() ? null : toSerialize.getLatLong().iterator().next();;
+		// the same georeference as the one shown in and saved from the details form
+		LatLong georef = toSerialize.getLatLong().stream().filter(g -> !g.isEmpty()).findFirst()
+				.orElseGet(() -> toSerialize.getLatLong().stream().findFirst().orElse(null));
 		// some other basic reverse nested values for "aufsammlung" (collection)
 		JSONObject[] comments = {new JSONObject(new HashMap<>() {
 			{
@@ -584,6 +593,8 @@ public class Specimen2JSONSerializer implements ToJSONSerializerInterface {
 		// try to parse and set correctly
 		try {
 			tryUserSkippableResolve(target, key, resolver);
+		} catch (UncheckedIOException e) {
+			throw e;
 		} catch (Exception e) {
 			log.error("Failed to resolve " + key, e);
 		}
@@ -603,6 +614,8 @@ public class Specimen2JSONSerializer implements ToJSONSerializerInterface {
 		// try to parse and set correctly
 		try {
 			tryUserSkippableResolve(target, resolver, debugHint);
+		} catch (UncheckedIOException e) {
+			throw e;
 		} catch (Exception e) {
 			log.error("Failed to resolve " + debugHint, e);
 		}
@@ -631,7 +644,16 @@ public class Specimen2JSONSerializer implements ToJSONSerializerInterface {
 					target.put(key, returnValue);
 				}
 			}
-		} catch (IOException | InterruptedException | ParseException | RuntimeException | InvocationTargetException e) {
+		} catch (IOException e) {
+			// Nahima is unreachable: fail the specimen, so that it is not marked as
+			// exported with this field missing
+			throw new UncheckedIOException("Could not reach Nahima to resolve " + key, e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted while resolving " + key, e);
+		} catch (UncheckedIOException e) {
+			throw e;
+		} catch (ParseException | RuntimeException | InvocationTargetException e) {
 			log.error("Failed to resolve " + key, e);
 		}
 	}
@@ -665,7 +687,14 @@ public class Specimen2JSONSerializer implements ToJSONSerializerInterface {
 					target.put(returnValue);
 				}
 			}
-		} catch (IOException | InterruptedException | ParseException | RuntimeException | InvocationTargetException e) {
+		} catch (IOException e) {
+			throw new UncheckedIOException("Could not reach Nahima to resolve " + debugHint, e);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted while resolving " + debugHint, e);
+		} catch (UncheckedIOException e) {
+			throw e;
+		} catch (ParseException | RuntimeException | InvocationTargetException e) {
 			log.error("Failed to resolve " + debugHint, e);
 		}
 	}

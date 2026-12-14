@@ -86,7 +86,16 @@ public class PythonBarcodeScanner implements BarcodeScanner {
 			return List.of();
 		}
 
-		BufferedImage processed = scaleAndEnhanceContrast(image);
+		// the script reports no positions, so only hand it the requested region
+		BufferedImage source = image;
+		if (options != null && options.preferredRegion().isPresent()) {
+			Optional<BufferedImage> crop = ImagePreprocessor.copySubimage(image, options.preferredRegion().get());
+			if (crop.isEmpty()) {
+				return List.of();
+			}
+			source = crop.get();
+		}
+		BufferedImage processed = scaleAndEnhanceContrast(source);
 		try {
 			return ExternalProcessRunner.withTempFile("qr_scan_", ".jpg", tempImagePath -> {
 				ImageIO.write(processed, "jpg", tempImagePath.toFile());

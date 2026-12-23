@@ -64,7 +64,7 @@ jobs:
 
   build-macos:
     name: Build macOS Vision Helper
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 20
     env:
       APPLE_CODESIGN_CERT_P12_BASE64: ${{ secrets.APPLE_CODESIGN_CERT_P12_BASE64 }}

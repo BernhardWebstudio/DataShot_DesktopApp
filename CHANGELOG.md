@@ -1,5 +1,35 @@
 # Changelog
 
+## v2.0.9
+* [[`cf7d17bebd`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/cf7d17bebd)] - Make Nahima export, preprocessing and specimen editing safer (Tim Bernhard)
+* [[`fb747ed409`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/fb747ed409)] - Fix colors in themes (Tim Bernhard)
+* [[`3072eb1102`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/3072eb1102)] - Big barcode scanning refactor incl. fixes (Tim Bernhard)
+* [[`992d745161`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/992d745161)] - Send export events, allow collection number table sorting (Tim Bernhard)
+* [[`d16c8038f6`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/d16c8038f6)] - **ci**: split java build and macos native helper jobs and allow macos-latest (Tim Bernhard)
+* [[`987e77e572`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/987e77e572)] - Reset search to be exact, fix page counting issue (Tim Bernhard)
+* [[`8a3a5b46e5`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/8a3a5b46e5)] - Merge pull request #48 from BernhardWebstudio/dependabot/maven/org.json-json-20260719 (Tim Bernhard)
+* [[`5382a0f8b5`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/5382a0f8b5)] - build(deps): bump org.json:json from 20250517 to 20260719 (dependabot[bot])
+* [[`cf543cce34`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/cf543cce34)] - Upgrade Actions (Tim Bernhard)
+* [[`6a08744102`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/6a08744102)] - **feat**: default to details view in single image file picker (Tim Bernhard)
+* [[`a64bb95c75`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/a64bb95c75)] - Fix Nahima export: format determination comments as objects and reduce sammlungsmethode associate (Tim Bernhard)
+* [[`c9afe1993b`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/c9afe1993b)] - **feat**: country mismatch warning, error radius rendering, and DDM/DMS coordinate support (#7) (Tim Bernhard)
+* [[`a45e53f774`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/a45e53f774)] - More Minor Nahima Export fixes (Tim Bernhard)
+* [[`7410d18589`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/7410d18589)] - Minor Nahima Export fixes (Tim Bernhard)
+* [[`67220870ac`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/67220870ac)] - Merge pull request #47 from BernhardWebstudio/dependabot/maven/com.fasterxml.jackson.core-jackson-databind-2.22.3 (Tim Bernhard)
+* [[`8ec9e5bf8c`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/8ec9e5bf8c)] - fix(ui): safely check Taskbar.isTaskbarSupported before calling Taskbar.getTaskbar (Tim Bernhard)
+* [[`de841adbfc`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/de841adbfc)] - build(deps): bump com.fasterxml.jackson.core:jackson-databind (dependabot[bot])
+* [[`e414fa623d`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/e414fa623d)] - fix(ci): run headless tests with xvfb and enable focus traversal in text areas (Tim Bernhard)
+* [[`c3764d56aa`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/c3764d56aa)] - **fixes**: tabbing out of table, race condition counting processed barcodes (Tim Bernhard)
+* [[`860c84edc3`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/860c84edc3)] - fix(test): eliminate race condition in freshness verification test (Tim Bernhard)
+* [[`b4e9e3d04f`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/b4e9e3d04f)] - **feat**: migrate from SwingX to FlatLaf with theme and autocomplete support (Tim Bernhard)
+* [[`353df9a39c`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/353df9a39c)] - Merge pull request #46 from BernhardWebstudio/dependabot/maven/com.fasterxml.jackson.core-jackson-databind-2.22.2 (Tim Bernhard)
+* [[`9b803b1794`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/9b803b1794)] - Bump com.fasterxml.jackson.core:jackson-databind from 2.22.1 to 2.22.2 (dependabot[bot])
+* [[`b9ef2bb8cd`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/b9ef2bb8cd)] - **chore**: add native git pre-commit hook for spotless formatting (Tim Bernhard)
+* [[`fbeb567f04`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/fbeb567f04)] - **style**: apply spotless code formatting (Tim Bernhard)
+* [[`6f488ed688`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/6f488ed688)] - Improve allowed version dialog design (Tim Bernhard)
+* [[`3754e12b85`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/3754e12b85)] - Update changelog to publish Version v2.0.8 (Tim Bernhard)
+
+
 ## v2.0.8
 * [[`3a9f91ba2e`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/3a9f91ba2e)] - **fix**: convert legacy MyISAM tables to InnoDB for GTID consistency and improve save tests (Tim Bernhard)
 * [[`8d38420a11`](https://github.com/BernhardWebstudio/DataShot_DesktopApp/commit/8d38420a11)] - Patch bump (Tim Bernhard)
